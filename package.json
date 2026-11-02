@@ -1,0 +1,28 @@
+{
+  "name": "emergency-response-system-monorepo",
+  "version": "1.0.0",
+  "description": "Multi-Agent Emergency Response System (Web + Mobile App + Admin Portal)",
+  "private": true,
+  "workspaces": [
+    "shared",
+    "backend",
+    "agents",
+    "frontend",
+    "admin"
+  ],
+  "scripts": {
+    "test:phase1": "node --import tsx/esm backend/src/test-phase1.ts || npx tsx backend/src/test-phase1.ts",
+    "seed": "npx tsx backend/src/db/seed.ts",
+    "dev:backend": "npx tsx backend/src/server.ts",
+    "dev:frontend": "npm run dev --prefix frontend",
+    "dev:admin": "npm run dev --prefix admin"
+  },
+  "keywords": [
+    "emergency-response",
+    "multi-agent",
+    "realtime",
+    "incident-management"
+  ],
+  "author": "Emergency Response System Architecture Team",
+  "license": "ISC"
+}

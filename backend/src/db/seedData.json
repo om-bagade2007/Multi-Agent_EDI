@@ -1,0 +1,562 @@
+{
+  "city": {
+    "name": "Aegis Metropolis",
+    "center": {
+      "latitude": 18.52043,
+      "longitude": 73.856743
+    },
+    "emergencyHotline": "112"
+  },
+  "roles": [
+    {
+      "name": "ADMIN",
+      "description": "Full administrative control, override capabilities, user & agent management",
+      "permissions": {
+        "all": true
+      }
+    },
+    {
+      "name": "HOSPITAL_STAFF",
+      "description": "Hospital bed inventory updates and ambulance readiness management",
+      "permissions": {
+        "canManageHospitalBeds": true,
+        "canViewIncidents": true
+      }
+    },
+    {
+      "name": "POLICE_OPERATOR",
+      "description": "Police dispatch monitoring and manual force deployment override",
+      "permissions": {
+        "canDispatchPolice": true,
+        "canViewIncidents": true
+      }
+    },
+    {
+      "name": "FIRE_OPERATOR",
+      "description": "Fire apparatus deployment and hazmat operations management",
+      "permissions": {
+        "canDispatchFire": true,
+        "canViewIncidents": true
+      }
+    },
+    {
+      "name": "DISASTER_COORDINATOR",
+      "description": "NDRF/SDRF mobilization, mass-casualty and shelter management",
+      "permissions": {
+        "canDeployDisasterRelief": true,
+        "canViewIncidents": true
+      }
+    },
+    {
+      "name": "RESPONDER",
+      "description": "Field responder unit (Ambulance paramedic, Police crew, Fire crew)",
+      "permissions": {
+        "canAcceptAssignments": true,
+        "canUpdateUnitStatus": true
+      }
+    },
+    {
+      "name": "CITIZEN",
+      "description": "Public reporter of emergency incidents",
+      "permissions": {
+        "canReportIncident": true,
+        "canTrackIncident": true
+      }
+    }
+  ],
+  "users": [
+    {
+      "id": "u-admin-001",
+      "email": "admin@aegis.gov",
+      "passwordHash": "$2a$10$wT8K8C59gG6Yy.Q0i1uH4Oh6yYxTeqq.qB0bZ9lCsm0XmD2Z3O74O",
+      "fullName": "Command Chief Sarah Connor",
+      "phone": "+91-9800000001",
+      "role": "ADMIN",
+      "is2FAEnabled": true,
+      "organizationId": null
+    },
+    {
+      "id": "u-hosp-001",
+      "email": "staff.central@hospital.aegis.gov",
+      "passwordHash": "$2a$10$wT8K8C59gG6Yy.Q0i1uH4Oh6yYxTeqq.qB0bZ9lCsm0XmD2Z3O74O",
+      "fullName": "Dr. Rajesh Sharma (ER Director)",
+      "phone": "+91-9800000002",
+      "role": "HOSPITAL_STAFF",
+      "is2FAEnabled": false,
+      "organizationId": "hosp-001"
+    },
+    {
+      "id": "u-police-001",
+      "email": "operator@police.aegis.gov",
+      "passwordHash": "$2a$10$wT8K8C59gG6Yy.Q0i1uH4Oh6yYxTeqq.qB0bZ9lCsm0XmD2Z3O74O",
+      "fullName": "Inspector Vikram Patil",
+      "phone": "+91-9800000003",
+      "role": "POLICE_OPERATOR",
+      "is2FAEnabled": false,
+      "organizationId": "pol-001"
+    },
+    {
+      "id": "u-fire-001",
+      "email": "dispatch@fire.aegis.gov",
+      "passwordHash": "$2a$10$wT8K8C59gG6Yy.Q0i1uH4Oh6yYxTeqq.qB0bZ9lCsm0XmD2Z3O74O",
+      "fullName": "Chief Fire Marshal Anita Desai",
+      "phone": "+91-9800000004",
+      "role": "FIRE_OPERATOR",
+      "is2FAEnabled": false,
+      "organizationId": "fire-001"
+    },
+    {
+      "id": "u-disaster-001",
+      "email": "coordinator@disaster.aegis.gov",
+      "passwordHash": "$2a$10$wT8K8C59gG6Yy.Q0i1uH4Oh6yYxTeqq.qB0bZ9lCsm0XmD2Z3O74O",
+      "fullName": "Cmdr. Arjun Nair (NDRF)",
+      "phone": "+91-9800000005",
+      "role": "DISASTER_COORDINATOR",
+      "is2FAEnabled": false,
+      "organizationId": "disaster-001"
+    }
+  ],
+  "hospitals": [
+    {
+      "id": "hosp-001",
+      "name": "Central General Hospital & Trauma Institute",
+      "code": "CGH-CENTRAL",
+      "address": "100 MG Road, Shivaji Nagar, Aegis Metropolis",
+      "location": {
+        "latitude": 18.5312,
+        "longitude": 73.8445
+      },
+      "contactPhone": "+91-20-25501001",
+      "emergencyContact": "+91-20-25501108",
+      "totalBeds": 450,
+      "availableBeds": 120,
+      "icuTotalBeds": 60,
+      "icuAvailableBeds": 18,
+      "emergencyTotalBeds": 50,
+      "emergencyAvailableBeds": 22,
+      "traumaLevel": 1,
+      "hasHelipad": true,
+      "hasBurnUnit": true,
+      "hasCathLab": true,
+      "totalAmbulances": 10,
+      "availableAmbulances": 6,
+      "isActive": true
+    },
+    {
+      "id": "hosp-002",
+      "name": "St. Jude Emergency Medical Center",
+      "code": "SJM-NORTH",
+      "address": "45 Airport Road, Viman Nagar, Aegis Metropolis",
+      "location": {
+        "latitude": 18.5679,
+        "longitude": 73.9143
+      },
+      "contactPhone": "+91-20-26602002",
+      "emergencyContact": "+91-20-26602108",
+      "totalBeds": 320,
+      "availableBeds": 75,
+      "icuTotalBeds": 40,
+      "icuAvailableBeds": 12,
+      "emergencyTotalBeds": 35,
+      "emergencyAvailableBeds": 15,
+      "traumaLevel": 2,
+      "hasHelipad": false,
+      "hasBurnUnit": false,
+      "hasCathLab": true,
+      "totalAmbulances": 8,
+      "availableAmbulances": 5,
+      "isActive": true
+    },
+    {
+      "id": "hosp-003",
+      "name": "Westside Memorial Super-Speciality Hospital",
+      "code": "WMH-WEST",
+      "address": "12 University Avenue, Kothrud, Aegis Metropolis",
+      "location": {
+        "latitude": 18.5074,
+        "longitude": 73.8077
+      },
+      "contactPhone": "+91-20-25403003",
+      "emergencyContact": "+91-20-25403108",
+      "totalBeds": 280,
+      "availableBeds": 54,
+      "icuTotalBeds": 35,
+      "icuAvailableBeds": 9,
+      "emergencyTotalBeds": 30,
+      "emergencyAvailableBeds": 11,
+      "traumaLevel": 2,
+      "hasHelipad": true,
+      "hasBurnUnit": true,
+      "hasCathLab": true,
+      "totalAmbulances": 6,
+      "availableAmbulances": 4,
+      "isActive": true
+    },
+    {
+      "id": "hosp-004",
+      "name": "South Bay Apex Hospital",
+      "code": "SBA-SOUTH",
+      "address": "88 Satara Expressway, Bibwewadi, Aegis Metropolis",
+      "location": {
+        "latitude": 18.4682,
+        "longitude": 73.8624
+      },
+      "contactPhone": "+91-20-24204004",
+      "emergencyContact": "+91-20-24204108",
+      "totalBeds": 220,
+      "availableBeds": 62,
+      "icuTotalBeds": 25,
+      "icuAvailableBeds": 8,
+      "emergencyTotalBeds": 25,
+      "emergencyAvailableBeds": 14,
+      "traumaLevel": 3,
+      "hasHelipad": false,
+      "hasBurnUnit": false,
+      "hasCathLab": false,
+      "totalAmbulances": 5,
+      "availableAmbulances": 3,
+      "isActive": true
+    },
+    {
+      "id": "hosp-005",
+      "name": "Metro East Community Healthcare Center",
+      "code": "MEC-EAST",
+      "address": "21 Hadapsar Bypass, Magarpatta, Aegis Metropolis",
+      "location": {
+        "latitude": 18.5089,
+        "longitude": 73.9259
+      },
+      "contactPhone": "+91-20-26805005",
+      "emergencyContact": "+91-20-26805108",
+      "totalBeds": 180,
+      "availableBeds": 45,
+      "icuTotalBeds": 20,
+      "icuAvailableBeds": 6,
+      "emergencyTotalBeds": 20,
+      "emergencyAvailableBeds": 9,
+      "traumaLevel": 3,
+      "hasHelipad": false,
+      "hasBurnUnit": false,
+      "hasCathLab": false,
+      "totalAmbulances": 4,
+      "availableAmbulances": 3,
+      "isActive": true
+    }
+  ],
+  "policeStations": [
+    {
+      "id": "pol-001",
+      "name": "Metro Central Police Headquarters",
+      "code": "P-HQ-CENTRAL",
+      "division": "Central Zone",
+      "address": "Police Commissionerate, Camp, Aegis Metropolis",
+      "location": {
+        "latitude": 18.5196,
+        "longitude": 73.8791
+      },
+      "contactPhone": "+91-20-26122880",
+      "totalUnits": 20,
+      "availableUnits": 16
+    },
+    {
+      "id": "pol-002",
+      "name": "Northside Precinct Police Station",
+      "code": "P-NORTH",
+      "division": "North Zone",
+      "address": "Kalyani Nagar Main Rd, Aegis Metropolis",
+      "location": {
+        "latitude": 18.5482,
+        "longitude": 73.9038
+      },
+      "contactPhone": "+91-20-26611002",
+      "totalUnits": 14,
+      "availableUnits": 11
+    },
+    {
+      "id": "pol-003",
+      "name": "West End Precinct Police Station",
+      "code": "P-WEST",
+      "division": "West Zone",
+      "address": "Paud Road, Kothrud, Aegis Metropolis",
+      "location": {
+        "latitude": 18.5034,
+        "longitude": 73.8115
+      },
+      "contactPhone": "+91-20-25381003",
+      "totalUnits": 12,
+      "availableUnits": 9
+    },
+    {
+      "id": "pol-004",
+      "name": "South Division Police Station",
+      "code": "P-SOUTH",
+      "division": "South Zone",
+      "address": "Swargate Junction, Aegis Metropolis",
+      "location": {
+        "latitude": 18.4989,
+        "longitude": 73.8587
+      },
+      "contactPhone": "+91-20-24441004",
+      "totalUnits": 12,
+      "availableUnits": 10
+    }
+  ],
+  "fireStations": [
+    {
+      "id": "fire-001",
+      "name": "Station 1 - Central Fire & Rescue HQ",
+      "code": "FS-01-HQ",
+      "zone": "Central Zone",
+      "address": "Bhawani Peth, Aegis Metropolis",
+      "location": {
+        "latitude": 18.5112,
+        "longitude": 73.8672
+      },
+      "contactPhone": "+91-20-26451001",
+      "totalTrucks": 8,
+      "availableTrucks": 6
+    },
+    {
+      "id": "fire-002",
+      "name": "Station 2 - North Industrial Fire Station",
+      "code": "FS-02-NORTH",
+      "zone": "North Zone",
+      "address": "Yerwada Industrial Area, Aegis Metropolis",
+      "location": {
+        "latitude": 18.5539,
+        "longitude": 73.8821
+      },
+      "contactPhone": "+91-20-26681002",
+      "totalTrucks": 6,
+      "availableTrucks": 5
+    },
+    {
+      "id": "fire-003",
+      "name": "Station 3 - Westside Fire & Rescue Station",
+      "code": "FS-03-WEST",
+      "zone": "West Zone",
+      "address": "Karve Road, Erandwane, Aegis Metropolis",
+      "location": {
+        "latitude": 18.5081,
+        "longitude": 73.8296
+      },
+      "contactPhone": "+91-20-25441003",
+      "totalTrucks": 5,
+      "availableTrucks": 4
+    },
+    {
+      "id": "fire-004",
+      "name": "Station 4 - South Valley Fire Station",
+      "code": "FS-04-SOUTH",
+      "zone": "South Zone",
+      "address": "Katraj Bypass, Aegis Metropolis",
+      "location": {
+        "latitude": 18.4556,
+        "longitude": 73.8564
+      },
+      "contactPhone": "+91-20-24371004",
+      "totalTrucks": 4,
+      "availableTrucks": 3
+    }
+  ],
+  "disasterBases": [
+    {
+      "id": "disaster-001",
+      "teamCode": "NDRF-BAT-05",
+      "teamType": "NDRF_BATTALION",
+      "name": "5th National Disaster Response Battalion",
+      "headquarters": "Talegaon Disaster Response Complex, Aegis Metropolis",
+      "baseLocation": {
+        "latitude": 18.5714,
+        "longitude": 73.7842
+      },
+      "memberCount": 90,
+      "leaderName": "Commandant Rajesh Varma",
+      "contactPhone": "+91-20-27660100",
+      "specializedEquipment": [
+        "Heavy Hydraulic Cutters",
+        "Canine Search Units",
+        "Inflatable Rescue Boats",
+        "Chemical Decontamination Tents",
+        "Mobile Satellite Comms"
+      ],
+      "status": "AVAILABLE"
+    },
+    {
+      "id": "disaster-002",
+      "teamCode": "SDRF-CO-09",
+      "teamType": "SDRF_QUICK_RESPONSE",
+      "name": "9th State Disaster Rapid Response Force",
+      "headquarters": "Shivajinagar Police Grounds, Aegis Metropolis",
+      "baseLocation": {
+        "latitude": 18.5301,
+        "longitude": 73.8504
+      },
+      "memberCount": 50,
+      "leaderName": "Deputy Commandant Sunita Deshmukh",
+      "contactPhone": "+91-20-25530200",
+      "specializedEquipment": [
+        "High-angle Rope Rescue Kits",
+        "Structural Acoustic Sensors",
+        "Mass Casualty Trauma Kits",
+        "Portable Water Purification Systems"
+      ],
+      "status": "AVAILABLE"
+    }
+  ],
+  "initialFleets": {
+    "ambulances": [
+      {
+        "id": "amb-001",
+        "callSign": "MEDIC-101",
+        "hospitalId": "hosp-001",
+        "vehicleNumber": "MH-12-EM-1001",
+        "type": "ADVANCED_LIFE_SUPPORT",
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.5312, "longitude": 73.8445 }
+      },
+      {
+        "id": "amb-002",
+        "callSign": "MEDIC-102",
+        "hospitalId": "hosp-001",
+        "vehicleNumber": "MH-12-EM-1002",
+        "type": "BASIC_LIFE_SUPPORT",
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.5330, "longitude": 73.8470 }
+      },
+      {
+        "id": "amb-003",
+        "callSign": "MEDIC-201",
+        "hospitalId": "hosp-002",
+        "vehicleNumber": "MH-12-EM-2001",
+        "type": "ADVANCED_LIFE_SUPPORT",
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.5679, "longitude": 73.9143 }
+      },
+      {
+        "id": "amb-004",
+        "callSign": "MEDIC-301",
+        "hospitalId": "hosp-003",
+        "vehicleNumber": "MH-12-EM-3001",
+        "type": "ADVANCED_LIFE_SUPPORT",
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.5074, "longitude": 73.8077 }
+      },
+      {
+        "id": "amb-005",
+        "callSign": "MEDIC-401",
+        "hospitalId": "hosp-004",
+        "vehicleNumber": "MH-12-EM-4001",
+        "type": "BASIC_LIFE_SUPPORT",
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.4682, "longitude": 73.8624 }
+      },
+      {
+        "id": "amb-006",
+        "callSign": "MEDIC-501",
+        "hospitalId": "hosp-005",
+        "vehicleNumber": "MH-12-EM-5001",
+        "type": "BASIC_LIFE_SUPPORT",
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.5089, "longitude": 73.9259 }
+      }
+    ],
+    "policeUnits": [
+      {
+        "id": "pol-u-001",
+        "callSign": "PATROL-11",
+        "stationId": "pol-001",
+        "vehicleNumber": "MH-12-PL-0111",
+        "type": "RAPID_RESPONSE",
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.5196, "longitude": 73.8791 }
+      },
+      {
+        "id": "pol-u-002",
+        "callSign": "PATROL-12",
+        "stationId": "pol-001",
+        "vehicleNumber": "MH-12-PL-0112",
+        "type": "PATROL",
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.5250, "longitude": 73.8650 }
+      },
+      {
+        "id": "pol-u-003",
+        "callSign": "PATROL-21",
+        "stationId": "pol-002",
+        "vehicleNumber": "MH-12-PL-0221",
+        "type": "PATROL",
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.5482, "longitude": 73.9038 }
+      },
+      {
+        "id": "pol-u-004",
+        "callSign": "PATROL-31",
+        "stationId": "pol-003",
+        "vehicleNumber": "MH-12-PL-0331",
+        "type": "TRAFFIC",
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.5034, "longitude": 73.8115 }
+      },
+      {
+        "id": "pol-u-005",
+        "callSign": "PATROL-41",
+        "stationId": "pol-004",
+        "vehicleNumber": "MH-12-PL-0441",
+        "type": "SUPERVISOR",
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.4989, "longitude": 73.8587 }
+      }
+    ],
+    "fireTrucks": [
+      {
+        "id": "ft-001",
+        "callSign": "TENDER-01",
+        "stationId": "fire-001",
+        "vehicleNumber": "MH-12-FD-0011",
+        "type": "PUMPER",
+        "waterCapacityLiters": 4500,
+        "foamCapacityLiters": 600,
+        "ladderHeightMeters": 0,
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.5112, "longitude": 73.8672 }
+      },
+      {
+        "id": "ft-002",
+        "callSign": "LADDER-01",
+        "stationId": "fire-001",
+        "vehicleNumber": "MH-12-FD-0012",
+        "type": "LADDER",
+        "waterCapacityLiters": 2000,
+        "foamCapacityLiters": 300,
+        "ladderHeightMeters": 42,
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.5112, "longitude": 73.8672 }
+      },
+      {
+        "id": "ft-003",
+        "callSign": "HAZMAT-01",
+        "stationId": "fire-002",
+        "vehicleNumber": "MH-12-FD-0021",
+        "type": "HAZMAT",
+        "waterCapacityLiters": 2500,
+        "foamCapacityLiters": 1200,
+        "ladderHeightMeters": 0,
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.5539, "longitude": 73.8821 }
+      },
+      {
+        "id": "ft-004",
+        "callSign": "TENDER-03",
+        "stationId": "fire-003",
+        "vehicleNumber": "MH-12-FD-0031",
+        "type": "PUMPER",
+        "waterCapacityLiters": 4000,
+        "foamCapacityLiters": 500,
+        "ladderHeightMeters": 0,
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.5081, "longitude": 73.8296 }
+      }
+    ]
+  }
+}

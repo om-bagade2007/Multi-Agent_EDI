@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+
+<html class="" lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport"/><meta content="mobile_stack" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/><link href="https://fonts.googleapis.com" rel="preconnect"/><link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = {darkMode: "class", theme: {extend: {colors: {surface: "#ebfdff", "on-primary-container": "#00424f", "surface-container": "#cef5fa", "tertiary-container": "#1bbd85", "secondary-fixed": "#d8e2ff", "on-tertiary-fixed": "#002113", background: "#ebfdff", "outline-variant": "#bcc9cd", "on-secondary": "#ffffff", "on-error-container": "#93000a", "primary-fixed": "#acedff", "primary-fixed-dim": "#4cd7f6", primary: "#00687a", "tertiary-fixed": "#6ffbbe", "surface-container-low": "#d6faff", "surface-variant": "#c3e9ef", "surface-container-lowest": "#ffffff", error: "#ba1a1a", "on-secondary-fixed-variant": "#004395", "surface-bright": "#ebfdff", "surface-dim": "#bbe1e6", "on-primary": "#ffffff", secondary: "#0058be", "inverse-primary": "#4cd7f6", "inverse-on-surface": "#d1f8fd", "on-primary-fixed-variant": "#004e5c", "inverse-surface": "#0e353a", "on-background": "#001f23", "surface-container-highest": "#c3e9ef", "on-secondary-fixed": "#001a42", "primary-container": "#06b6d4", "on-secondary-container": "#fefcff", "error-container": "#ffdad6", "on-surface": "#001f23", "surface-container-high": "#c9eff4", "secondary-fixed-dim": "#adc6ff", "on-error": "#ffffff", "tertiary-fixed-dim": "#4edea3", tertiary: "#006c49", outline: "#6d797d", "on-surface-variant": "#3d494c", "on-tertiary-container": "#00452e", "on-tertiary": "#ffffff", "on-primary-fixed": "#001f26", "surface-tint": "#00687a", "secondary-container": "#2170e4", "on-tertiary-fixed-variant": "#005236"}, borderRadius: {DEFAULT: "0.125rem", lg: "0.25rem", xl: "0.5rem", full: "0.75rem"}, spacing: {margin: "0.75rem", "space-md": "0.75rem", "space-xs": "0.25rem", "space-lg": "1rem", gutter: "0.75rem", "space-xl": "1.5rem", "space-sm": "0.5rem", "gutter-lg": "1rem", "margin-lg": "1.25rem"}, fontFamily: {"headline-lg-mobile": ["Inter"], "headline-xl": ["Inter"], "telemetry-md": ["JetBrains Mono"], "headline-lg": ["Inter"], "telemetry-sm": ["JetBrains Mono"], "body-lg": ["Inter"], "telemetry-lg": ["JetBrains Mono"], "body-md": ["Inter"], "headline-xl-mobile": ["Inter"], "body-sm": ["Inter"], "headline-md": ["Inter"], "label-caps": ["JetBrains Mono"], headline: ["Inter"], display: ["Inter"], body: ["Inter"], label: ["JetBrains Mono"]}, fontSize: {"headline-lg-mobile": ["20px", {lineHeight: "28px", fontWeight: "600"}], "headline-xl": ["36px", {lineHeight: "44px", fontWeight: "700"}], "telemetry-md": ["14px", {lineHeight: "20px", fontWeight: "500"}], "headline-lg": ["24px", {lineHeight: "32px", fontWeight: "600"}], "telemetry-sm": ["11px", {lineHeight: "14px", fontWeight: "500"}], "body-lg": ["15px", {lineHeight: "22px", fontWeight: "400"}], "telemetry-lg": ["20px", {lineHeight: "26px", fontWeight: "700"}], "body-md": ["13px", {lineHeight: "18px", fontWeight: "400"}], "headline-xl-mobile": ["28px", {lineHeight: "36px", fontWeight: "700"}], "body-sm": ["12px", {lineHeight: "16px", fontWeight: "400"}], "headline-md": ["18px", {lineHeight: "24px", fontWeight: "600"}], "label-caps": ["10px", {lineHeight: "12px", fontWeight: "600"}]}}}};</script><style>@layer base{html,body{width:100vw;margin:0;padding:0;}body{overscroll-behavior:none;background-color:#0f131c;color:#dfe2ee;}.pb-safe{padding-bottom:env(safe-area-inset-bottom,0px);}.pt-safe{padding-top:env(safe-area-inset-top,0px);}main>:first-child{margin-top:0!important;}main>:last-child{margin-bottom:0!important;}}::-webkit-scrollbar{display:none;}</style><style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+<style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+  </head><body class="bg-surface font-body-md text-body-md text-on-surface flex flex-col min-h-screen"><header class="fixed top-0 w-full z-50 bg-surface/85 backdrop-blur-xl pt-safe shadow-[0_1px_8px_rgba(0,0,0,0.3)]"><div class="h-16 px-space-md flex items-center justify-between gap-space-sm"><div class="flex items-center gap-space-xs min-w-0"><button class="min-h-[44px] min-w-[44px] flex items-center justify-center text-on-surface hover:text-primary transition-colors" onclick="history.back()"><span class="material-symbols-outlined text-[22px]">arrow_back_ios_new</span></button><h1 class="font-headline-md text-headline-md text-on-surface truncate">Live Dispatch Incident</h1></div><div class="flex items-center gap-space-sm shrink-0"><a class="min-h-[44px] min-w-[44px] px-space-sm py-space-xs bg-error-container/80 hover:bg-error-container text-error flex items-center justify-center gap-space-xs rounded-lg transition-colors" href="tel:911"><span class="material-symbols-outlined text-[18px]">call</span><span class="font-label-caps text-label-caps tracking-widest">911</span></a><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></div></header><main class="flex flex-col relative w-full pt-16 bg-surface min-h-screen"><div class="flex flex-col w-full pb-safe space-y-space-md p-space-md">
+<!-- Active Incident Status Header Card -->
+<div class="bg-surface-container-high rounded-xl p-space-md shadow-md flex flex-col gap-space-sm relative overflow-hidden">
+<div class="flex items-center justify-between gap-space-xs">
+<div class="flex items-center gap-space-xs min-w-0">
+<span class="w-2.5 h-2.5 rounded-full bg-tertiary animate-ping"></span>
+<span class="font-label-caps text-label-caps text-tertiary uppercase tracking-wider">Priority 1 • Dispatched</span>
+</div>
+<div class="px-space-sm py-0.5 rounded-full bg-surface-container-lowest text-primary font-telemetry-sm text-telemetry-sm shrink-0">
+        #INC-8921
+      </div>
+</div>
+<div class="flex flex-col">
+<h2 class="font-headline-lg-mobile text-headline-lg-mobile text-on-surface truncate">Industrial Hazmat + Fire</h2>
+<p class="font-body-sm text-body-sm text-on-surface-variant flex items-center gap-space-xs mt-0.5">
+<span class="material-symbols-outlined text-[16px] text-primary">verified_user</span>
+        Master Coordinator Verified (98.4% Confidence)
+      </p>
+</div>
+<!-- Live Telemetry Banner Strip -->
+<div class="bg-surface-container-lowest rounded-lg p-space-xs px-space-sm flex items-center justify-between text-on-surface-variant">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-tertiary text-[16px]">sensors</span>
+<span class="font-telemetry-sm text-telemetry-sm">Telemetry Feed Active</span>
+</div>
+<span class="font-telemetry-sm text-telemetry-sm text-primary">3 Units Swarm Deployed</span>
+</div>
+</div>
+<!-- Real-time Tactical Map View HUD -->
+<div class="relative w-full h-80 rounded-xl overflow-hidden bg-surface-container-lowest shadow-xl flex flex-col justify-between p-space-sm">
+<!-- Map Background Trigger -->
+<div class="absolute inset-0 w-full h-full bg-cover bg-center opacity-40 mix-blend-luminosity" data-location="Embarcadero Industrial Zone, San Francisco, CA" style="background-image: url('https://lh3.googleusercontent.com/aida-public/AB6AXuDlnxdFt3tWVIjafIMYR6GYP1njjwM2KVqclIp1P1wU0lXAAZic2yYmcRk7PDfFpx1jwWUo7P3itONlKlt2XyqpBpZk8jddM08z-4nVgolONJupmibAZBW-cAvcyM0sPd4hd6a13LkCKi7SsC7GrCSgR5DowAK12VyzR_Lhn7QGiQAnloeRNyuO3H0pq1WCllgKd7uJ2OYee-N4Km5A3qXNP8tRyYfXBS8Zm9d11Oc')"></div>
+<!-- SVG Vector Grid & Radar Overlays -->
+<svg class="absolute inset-0 w-full h-full pointer-events-none" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<pattern height="32" id="grid" patternunits="userSpaceOnUse" width="32">
+<path d="M 32 0 L 0 0 0 32" fill="none" stroke="#31353e" stroke-opacity="0.3" stroke-width="0.5"></path>
+</pattern>
+<lineargradient id="routeHazmat" x1="0%" x2="100%" y1="0%" y2="100%">
+<stop offset="0%" stop-color="#4cd7f6" stop-opacity="0.2"></stop>
+<stop offset="100%" stop-color="#ef4444" stop-opacity="0.9"></stop>
+</lineargradient>
+<lineargradient id="routePolice" x1="100%" x2="0%" y1="0%" y2="100%">
+<stop offset="0%" stop-color="#adc6ff" stop-opacity="0.2"></stop>
+<stop offset="100%" stop-color="#3b82f6" stop-opacity="0.8"></stop>
+</lineargradient>
+</defs>
+<rect fill="url(#grid)" height="100%" width="100%"></rect>
+<!-- Safe Perimeter Danger Radius Envelope -->
+<circle cx="50%" cy="56%" fill="#93000a" fill-opacity="0.1" r="68"></circle>
+<circle cx="50%" cy="56%" r="68" stroke="#ffb4ab" stroke-dasharray="4 3" stroke-opacity="0.6" stroke-width="1.5"></circle>
+<circle cx="50%" cy="56%" r="105" stroke="#4cd7f6" stroke-dasharray="2 4" stroke-opacity="0.3" stroke-width="1"></circle>
+<!-- Glowing Route Vector Paths -->
+<path class="animate-pulse" d="M 40 40 Q 90 120 180 180" fill="none" stroke="url(#routeHazmat)" stroke-dasharray="6 4" stroke-linecap="round" stroke-width="2.5"></path>
+<path d="M 310 50 Q 250 110 180 180" fill="none" stroke="url(#routePolice)" stroke-dasharray="5 3" stroke-linecap="round" stroke-width="2"></path>
+<path d="M 280 290 Q 220 230 180 180" fill="none" stroke="#10b981" stroke-dasharray="4 4" stroke-linecap="round" stroke-opacity="0.7" stroke-width="2"></path>
+</svg>
+<!-- Map Top HUD Bar -->
+<div class="relative z-10 flex items-center justify-between gap-space-xs">
+<div class="flex items-center gap-1.5 bg-surface-container/90 backdrop-blur-md px-space-sm py-1 rounded-full text-on-surface">
+<span class="w-2 h-2 rounded-full bg-error animate-ping"></span>
+<span class="font-label-caps text-label-caps text-error tracking-wider uppercase">Hot Zone: 120m</span>
+</div>
+<div class="flex items-center gap-space-xs">
+<button class="w-8 h-8 rounded-full bg-surface-container/90 backdrop-blur-md text-on-surface flex items-center justify-center shadow hover:bg-surface-bright transition-colors" id="recenterBtn">
+<span class="material-symbols-outlined text-[18px]">my_location</span>
+</button>
+<button class="w-8 h-8 rounded-full bg-surface-container/90 backdrop-blur-md text-on-surface flex items-center justify-center shadow hover:bg-surface-bright transition-colors" id="layerToggleBtn">
+<span class="material-symbols-outlined text-[18px]">layers</span>
+</button>
+</div>
+</div>
+<!-- Live Units Overlaid on Map -->
+<!-- Unit 1: Hazmat Engine F-07 -->
+<div class="absolute top-12 left-10 z-10 flex items-center gap-1.5 pointer-events-auto cursor-pointer" onclick="highlightCard('unit-hazmat')">
+<div class="relative flex items-center justify-center">
+<span class="absolute w-7 h-7 rounded-full bg-error/30 animate-ping"></span>
+<div class="w-6 h-6 rounded-full bg-error text-surface-container-lowest flex items-center justify-center shadow-lg">
+<span class="material-symbols-outlined text-[14px]">local_fire_department</span>
+</div>
+</div>
+<div class="bg-surface-container-lowest/90 backdrop-blur-sm px-1.5 py-0.5 rounded text-left shadow">
+<div class="font-telemetry-sm text-telemetry-sm text-error font-bold leading-tight">F-07</div>
+<div class="font-label-caps text-label-caps text-on-surface-variant">0.8km • 1m 30s</div>
+</div>
+</div>
+<!-- Unit 2: Patrol P-12 -->
+<div class="absolute top-14 right-10 z-10 flex items-center gap-1.5 pointer-events-auto cursor-pointer" onclick="highlightCard('unit-police')">
+<div class="bg-surface-container-lowest/90 backdrop-blur-sm px-1.5 py-0.5 rounded text-right shadow">
+<div class="font-telemetry-sm text-telemetry-sm text-secondary font-bold leading-tight">P-12</div>
+<div class="font-label-caps text-label-caps text-on-surface-variant">1.4km • 2m 45s</div>
+</div>
+<div class="w-6 h-6 rounded-full bg-secondary-container text-on-secondary-container flex items-center justify-center shadow-lg">
+<span class="material-symbols-outlined text-[14px]">local_police</span>
+</div>
+</div>
+<!-- Unit 3: Ambulance AM-04 -->
+<div class="absolute bottom-16 right-16 z-10 flex items-center gap-1.5 pointer-events-auto cursor-pointer" onclick="highlightCard('unit-ems')">
+<div class="w-6 h-6 rounded-full bg-tertiary text-on-tertiary flex items-center justify-center shadow-lg">
+<span class="material-symbols-outlined text-[14px]">medical_services</span>
+</div>
+<div class="bg-surface-container-lowest/90 backdrop-blur-sm px-1.5 py-0.5 rounded text-left shadow">
+<div class="font-telemetry-sm text-telemetry-sm text-tertiary font-bold leading-tight">AM-04</div>
+<div class="font-label-caps text-label-caps text-on-surface-variant">4m 12s</div>
+</div>
+</div>
+<!-- User Incident Origin / Beacon -->
+<div class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-10 flex flex-col items-center pointer-events-none">
+<div class="relative flex items-center justify-center">
+<span class="absolute w-12 h-12 rounded-full bg-primary/25 animate-ping"></span>
+<span class="absolute w-8 h-8 rounded-full bg-primary/40"></span>
+<div class="w-5 h-5 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-lg">
+<span class="material-symbols-outlined text-[12px]">person_pin_circle</span>
+</div>
+</div>
+<div class="mt-1 bg-surface-container-lowest/95 backdrop-blur-md px-2 py-0.5 rounded-full shadow">
+<span class="font-label-caps text-label-caps text-primary tracking-wide">You (Safe Perimeter)</span>
+</div>
+</div>
+<!-- Map Bottom Tactical Vector Bar -->
+<div class="relative z-10 flex items-center justify-between bg-surface-container/90 backdrop-blur-md rounded-lg p-space-xs text-on-surface">
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-primary text-[16px]">navigation</span>
+<span class="font-telemetry-sm text-telemetry-sm">GPS Precision ±3m</span>
+</div>
+<span class="font-label-caps text-label-caps text-tertiary">Realtime Stream 60Hz</span>
+</div>
+</div>
+<!-- Safety Advisory Card from Disaster Agent -->
+<div class="bg-surface-container-high rounded-xl p-space-md shadow-md flex items-start gap-space-sm relative overflow-hidden">
+<div class="w-10 h-10 rounded-lg bg-surface-container-lowest flex items-center justify-center shrink-0 text-error">
+<span class="material-symbols-outlined text-[24px]">air</span>
+</div>
+<div class="flex flex-col min-w-0 flex-1">
+<div class="flex items-center justify-between">
+<span class="font-label-caps text-label-caps text-error tracking-wider uppercase">Hazard Alert • Disaster AI</span>
+<span class="font-telemetry-sm text-telemetry-sm text-on-surface-variant">Just Now</span>
+</div>
+<p class="font-body-md text-body-md text-on-surface mt-1 leading-snug">
+        Wind blowing <span class="font-semibold text-primary">North-East</span>. Evacuate 500m West toward Embarcadero. Close windows and avoid inhaling vapors.
+      </p>
+</div>
+</div>
+<!-- Responder Units & Dynamic ETA Section -->
+<div class="flex flex-col space-y-space-xs">
+<div class="flex items-center justify-between px-space-xs">
+<span class="font-headline-md text-headline-md text-on-surface">Assigned Units</span>
+<span class="font-telemetry-sm text-telemetry-sm text-on-surface-variant">3 Active Responders</span>
+</div>
+<!-- Unit Card 1: Hazmat Fire -->
+<div class="bg-surface-container-low rounded-xl p-space-md transition-all duration-200 flex flex-col gap-space-xs shadow-sm" id="unit-hazmat">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-space-xs">
+<div class="w-8 h-8 rounded-lg bg-error-container text-on-error-container flex items-center justify-center">
+<span class="material-symbols-outlined text-[18px]">local_fire_department</span>
+</div>
+<div>
+<div class="font-headline-md text-headline-md text-on-surface">Engine F-07 Hazmat</div>
+<div class="font-body-sm text-body-sm text-on-surface-variant">Fire &amp; Containment Agent</div>
+</div>
+</div>
+<div class="text-right">
+<div class="font-telemetry-lg text-telemetry-lg text-error">1m 30s</div>
+<div class="font-telemetry-sm text-telemetry-sm text-on-surface-variant">0.8 km away</div>
+</div>
+</div>
+<div class="flex items-center justify-between bg-surface-container-lowest rounded-lg px-space-sm py-1 mt-1">
+<div class="flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-error"></span>
+<span class="font-label-caps text-label-caps text-on-surface">STATUS: EN ROUTE (CODE 3)</span>
+</div>
+<span class="font-body-sm text-body-sm text-on-surface-variant truncate max-w-[150px]">Navigating via 3rd St detour</span>
+</div>
+</div>
+<!-- Unit Card 2: Police Patrol -->
+<div class="bg-surface-container-low rounded-xl p-space-md transition-all duration-200 flex flex-col gap-space-xs shadow-sm" id="unit-police">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-space-xs">
+<div class="w-8 h-8 rounded-lg bg-secondary-container text-on-secondary-container flex items-center justify-center">
+<span class="material-symbols-outlined text-[18px]">local_police</span>
+</div>
+<div>
+<div class="font-headline-md text-headline-md text-on-surface">Patrol P-12</div>
+<div class="font-body-sm text-body-sm text-on-surface-variant">Perimeter Police Agent</div>
+</div>
+</div>
+<div class="text-right">
+<div class="font-telemetry-lg text-telemetry-lg text-secondary">2m 45s</div>
+<div class="font-telemetry-sm text-telemetry-sm text-on-surface-variant">1.4 km away</div>
+</div>
+</div>
+<div class="flex items-center justify-between bg-surface-container-lowest rounded-lg px-space-sm py-1 mt-1">
+<div class="flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-secondary"></span>
+<span class="font-label-caps text-label-caps text-on-surface">STATUS: CLOSING CORRIDOR</span>
+</div>
+<span class="font-body-sm text-body-sm text-on-surface-variant truncate max-w-[150px]">Setting roadblock on Pier 42</span>
+</div>
+</div>
+<!-- Unit Card 3: EMS Ambulance -->
+<div class="bg-surface-container-low rounded-xl p-space-md transition-all duration-200 flex flex-col gap-space-xs shadow-sm" id="unit-ems">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-space-xs">
+<div class="w-8 h-8 rounded-lg bg-tertiary-container text-on-tertiary-container flex items-center justify-center">
+<span class="material-symbols-outlined text-[18px]">medical_services</span>
+</div>
+<div>
+<div class="font-headline-md text-headline-md text-on-surface">Ambulance AM-04</div>
+<div class="font-body-sm text-body-sm text-on-surface-variant">Metro Hospital Agent</div>
+</div>
+</div>
+<div class="text-right">
+<div class="font-telemetry-lg text-telemetry-lg text-tertiary">4m 12s</div>
+<div class="font-telemetry-sm text-telemetry-sm text-on-surface-variant">2.2 km away</div>
+</div>
+</div>
+<div class="flex items-center justify-between bg-surface-container-lowest rounded-lg px-space-sm py-1 mt-1">
+<div class="flex items-center gap-1.5">
+<span class="w-2 h-2 rounded-full bg-tertiary"></span>
+<span class="font-label-caps text-label-caps text-on-surface">STATUS: VECTORING IN</span>
+</div>
+<span class="font-body-sm text-body-sm text-on-surface-variant truncate max-w-[150px]">Prepped for triage</span>
+</div>
+</div>
+</div>
+<!-- Direct Communication & Operator Intercom Deck -->
+<div class="bg-surface-container rounded-xl p-space-md flex flex-col gap-space-sm shadow-md">
+<div class="flex items-center justify-between">
+<span class="font-headline-md text-headline-md text-on-surface">Emergency Live Link</span>
+<span class="font-label-caps text-label-caps text-primary uppercase">Encrypted VoIP</span>
+</div>
+<div class="grid grid-cols-2 gap-space-sm">
+<button class="bg-surface-container-highest hover:bg-surface-bright active:scale-95 transition-all text-on-surface rounded-lg p-space-sm flex items-center justify-center gap-space-xs min-h-[48px]" id="pttButton">
+<span class="material-symbols-outlined text-[20px] text-primary">mic</span>
+<span class="font-body-md text-body-md font-medium">Push to Talk</span>
+</button>
+<button class="bg-surface-container-highest hover:bg-surface-bright active:scale-95 transition-all text-on-surface rounded-lg p-space-sm flex items-center justify-center gap-space-xs min-h-[48px]" id="chatOperatorBtn">
+<span class="material-symbols-outlined text-[20px] text-tertiary">forum</span>
+<span class="font-body-md text-body-md font-medium">Text Dispatch</span>
+</button>
+</div>
+</div>
+<!-- Operational Action Controls -->
+<div class="flex flex-col space-y-space-xs pt-space-xs">
+<!-- Primary Dispatch Action -->
+<button class="w-full bg-primary hover:bg-primary-fixed text-on-primary-container font-headline-md text-headline-md py-space-sm px-space-md rounded-lg flex items-center justify-center gap-space-xs shadow transition-all active:scale-[0.98] min-h-[48px]" id="updateIncidentBtn">
+<span class="material-symbols-outlined text-[20px]">add_a_photo</span>
+<span>Update Incident / Send Intel</span>
+</button>
+<!-- Secondary Safe Action -->
+<div class="grid grid-cols-2 gap-space-sm mt-space-xs">
+<button class="bg-surface-container-high hover:bg-surface-bright text-on-surface font-body-md text-body-md rounded-lg py-space-sm px-space-xs flex items-center justify-center gap-1 transition-colors min-h-[44px]" id="standDownBtn">
+<span class="material-symbols-outlined text-[18px] text-tertiary">task_alt</span>
+<span class="truncate">I am Safe / Resolve</span>
+</button>
+<a class="bg-error-container/80 hover:bg-error-container text-error font-body-md text-body-md rounded-lg py-space-sm px-space-xs flex items-center justify-center gap-1 transition-colors min-h-[44px]" href="tel:911">
+<span class="material-symbols-outlined text-[18px]">phone_in_talk</span>
+<span class="truncate">Call 911 Direct</span>
+</a>
+</div>
+</div>
+<!-- Interactive Feedback Overlay / Notification Toast -->
+<div class="fixed bottom-6 left-4 right-4 bg-surface-container-lowest text-on-surface p-space-md rounded-xl shadow-2xl transition-all duration-300 transform translate-y-32 opacity-0 z-50 flex items-center justify-between" id="toastNotification">
+<div class="flex items-center gap-space-sm min-w-0">
+<span class="material-symbols-outlined text-primary text-[24px]" id="toastIcon">info</span>
+<span class="font-body-md text-body-md truncate" id="toastMessage">Operator channel open.</span>
+</div>
+<button class="text-on-surface-variant hover:text-on-surface p-1" onclick="hideToast()">
+<span class="material-symbols-outlined text-[18px]">close</span>
+</button>
+</div>
+</div>
+<script>
+  function showToast(msg, iconName = 'info', iconColor = 'text-primary') {
+    const toast = document.getElementById('toastNotification');
+    const msgEl = document.getElementById('toastMessage');
+    const iconEl = document.getElementById('toastIcon');
+    if (!toast || !msgEl || !iconEl) return;
+    
+    msgEl.textContent = msg;
+    iconEl.textContent = iconName;
+    iconEl.className = 'material-symbols-outlined text-[24px] ' + iconColor;
+    
+    toast.classList.remove('translate-y-32', 'opacity-0');
+    toast.classList.add('translate-y-0', 'opacity-100');
+
+    setTimeout(() => {
+      hideToast();
+    }, 4000);
+  }
+
+  function hideToast() {
+    const toast = document.getElementById('toastNotification');
+    if (!toast) return;
+    toast.classList.remove('translate-y-0', 'opacity-100');
+    toast.classList.add('translate-y-32', 'opacity-0');
+  }
+
+  function highlightCard(cardId) {
+    const el = document.getElementById(cardId);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    el.classList.add('bg-surface-container-highest');
+    setTimeout(() => {
+      el.classList.remove('bg-surface-container-highest');
+    }, 1500);
+  }
+
+  // Interactive buttons micro-interactions
+  document.getElementById('pttButton')?.addEventListener('click', function() {
+    showToast('Push-to-Talk active: Channel 8 Hazmat Command', 'radio', 'text-tertiary');
+  });
+
+  document.getElementById('chatOperatorBtn')?.addEventListener('click', function() {
+    showToast('Opening emergency dispatch chat thread...', 'chat', 'text-primary');
+  });
+
+  document.getElementById('updateIncidentBtn')?.addEventListener('click', function() {
+    showToast('Opening field media capture portal...', 'camera', 'text-primary');
+  });
+
+  document.getElementById('standDownBtn')?.addEventListener('click', function() {
+    showToast('Safe status recorded. Verifying with incident commander...', 'check_circle', 'text-tertiary');
+  });
+
+  document.getElementById('recenterBtn')?.addEventListener('click', function() {
+    showToast('Map centered on citizen beacon & safe perimeter', 'my_location', 'text-primary');
+  });
+
+  document.getElementById('layerToggleBtn')?.addEventListener('click', function() {
+    showToast('Plume model & wind dispersal vector toggled', 'cyclone', 'text-error');
+  });
+</script></main></body></html>

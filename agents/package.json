@@ -1,0 +1,19 @@
+{
+  "name": "@emergency/agents",
+  "version": "1.0.0",
+  "description": "Autonomous Multi-Agent Coordination Engine for Emergency Response System",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc"
+  },
+  "dependencies": {
+    "@emergency/shared": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^20.12.12",
+    "tsx": "^4.11.0",
+    "typescript": "^5.4.5"
+  }
+}
