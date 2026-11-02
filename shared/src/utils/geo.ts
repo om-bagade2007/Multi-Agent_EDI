@@ -119,3 +119,4 @@ export function isCoordinateWithinRadius(
   const dist = calculateHaversineDistanceKm(centerLat, centerLng, pointLat, pointLng);
   return dist <= maxRadiusKm;
 }
+

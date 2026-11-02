@@ -292,3 +292,4 @@ The seed dataset configures a sample metropolis:
 - **2 Disaster Relief Bases**:
   1. `NDRF-BAT-05`: 5th National Disaster Response Battalion (90 members, hydraulic cutters, sonar)
   2. `SDRF-CO-09`: 9th State Disaster Rapid Response Force (50 members, flood & high-angle rescue)
+

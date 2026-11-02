@@ -20,3 +20,4 @@ We recommend **React Native with Expo** over Flutter for this project for the fo
 ## Structure
 - Citizen Mode: 1-Tap SOS, auto GPS detection, live incident tracker with moving emergency vehicles, nearby hospital bed counts.
 - Responder Mode: Role-based assignments, shortest route navigation, status updates (`EN_ROUTE`, `ON_SCENE`, `COMPLETED`), and live responder GPS broadcast.
+

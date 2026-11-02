@@ -93,3 +93,4 @@ export class FireAgent extends BaseAgent {
     console.log(`[Fire Agent] Dispatched ${allocationPayload.resourceDetails.callSign} to Incident ${incidentId} (ETA: ${estMinutes} min)`);
   }
 }
+

@@ -1,105 +1,134 @@
-import React from 'react';
-import { ShieldAlert, Activity, MapPin, Radio, Hospital, PhoneCall } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { ShieldAlert, Activity, Radio, PhoneCall, AlertOctagon } from 'lucide-react';
+import { IncidentReportForm } from './components/IncidentReportForm.js';
+import { LiveIncidentFeed } from './components/LiveIncidentFeed.js';
+import { ReviewQueueModal } from './components/ReviewQueueModal.js';
 
 export default function App() {
+  const [activeTab, setActiveTab] = useState<'REPORT' | 'FEED'>('REPORT');
+  const [isReviewOpen, setIsReviewOpen] = useState(false);
+  const [pendingReviewCount, setPendingReviewCount] = useState(0);
+
+  const fetchReviewCount = () => {
+    fetch('http://localhost:5000/api/incidents/review-queue')
+      .then((res) => res.json())
+      .then((data) => {
+        setPendingReviewCount(data.count || 0);
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    fetchReviewCount();
+    const interval = setInterval(fetchReviewCount, 8000);
+    return () => clearInterval(interval);
+  }, []);
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-red-500 selection:text-white">
       {/* Header */}
-      <header className="border-b border-slate-800 bg-slate-900/60 backdrop-blur sticky top-0 z-50 px-6 py-4 flex items-center justify-between">
+      <header className="border-b border-slate-800 bg-slate-900/70 backdrop-blur-md sticky top-0 z-40 px-6 py-4 flex items-center justify-between">
         <div className="flex items-center space-x-3">
-          <div className="p-2 bg-red-600 rounded-lg shadow-lg shadow-red-600/30">
+          <div className="p-2.5 bg-red-600 rounded-xl shadow-lg shadow-red-600/30">
             <ShieldAlert className="w-6 h-6 text-white animate-pulse" />
           </div>
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-white flex items-center gap-2">
-              AEGIS <span className="text-xs px-2 py-0.5 rounded-full bg-red-500/20 text-red-400 border border-red-500/30">Emergency Network</span>
-            </h1>
-            <p className="text-xs text-slate-400">Autonomous Multi-Agent Emergency Response System</p>
+            <div className="flex items-center gap-2">
+              <h1 className="text-xl font-black tracking-tight text-white">AEGIS EMERGENCY</h1>
+              <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-red-500/20 text-red-400 border border-red-500/30">
+                Phase 2: Master Coordinator
+              </span>
+            </div>
+            <p className="text-xs text-slate-400">Autonomous Multi-Agent Crisis Telemetry & Dispatch Grid</p>
           </div>
         </div>
 
-        <div className="flex items-center space-x-4">
-          <div className="flex items-center space-x-2 text-xs bg-slate-800/80 px-3 py-1.5 rounded-full border border-slate-700">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
-            <span className="text-slate-300">5 Autonomous Agents Online</span>
-          </div>
+        {/* Action Controls & Navigation */}
+        <div className="flex items-center space-x-3">
+          {/* Review Queue Toggle */}
+          <button
+            type="button"
+            onClick={() => setIsReviewOpen(true)}
+            className="relative flex items-center space-x-2 bg-slate-800/80 hover:bg-slate-800 text-xs px-3.5 py-2 rounded-lg border border-slate-700 transition"
+          >
+            <AlertOctagon className="w-4 h-4 text-amber-400" />
+            <span className="text-slate-200">Review Queue</span>
+            {pendingReviewCount > 0 && (
+              <span className="ml-1 px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-amber-500 text-slate-950 animate-bounce">
+                {pendingReviewCount}
+              </span>
+            )}
+          </button>
+
+          {/* SOS Hotline */}
           <a
             href="tel:112"
-            className="flex items-center space-x-2 bg-red-600 hover:bg-red-500 text-white text-sm font-semibold px-4 py-2 rounded-lg shadow-lg transition"
+            className="flex items-center space-x-2 bg-red-600 hover:bg-red-500 text-white text-xs font-bold px-4 py-2 rounded-lg shadow-lg shadow-red-600/30 transition"
           >
             <PhoneCall className="w-4 h-4" />
-            <span>SOS Hotline: 112</span>
+            <span>SOS 112</span>
           </a>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="flex-1 max-w-7xl mx-auto w-full p-6 grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 space-y-6">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-                <Radio className="w-5 h-5 text-red-500" />
-                Live Incident Response Coordination
-              </h2>
-              <span className="text-xs text-slate-400">Phase 1: Architecture & Data Models Loaded</span>
-            </div>
-            <p className="text-slate-400 text-sm leading-relaxed mb-6">
-              The Aegis Multi-Agent engine continuously evaluates incoming distress calls, performs AI genuineness scoring, and dispatches Hospital, Police, Fire, and Disaster units in parallel.
-            </p>
+      {/* Main Body */}
+      <main className="flex-1 max-w-7xl mx-auto w-full p-6">
+        {/* Navigation Tabs */}
+        <div className="flex items-center space-x-2 mb-6 border-b border-slate-800 pb-3">
+          <button
+            type="button"
+            onClick={() => setActiveTab('REPORT')}
+            className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+              activeTab === 'REPORT'
+                ? 'bg-red-600/20 text-red-400 border border-red-500/30'
+                : 'text-slate-400 hover:text-white hover:bg-slate-900'
+            }`}
+          >
+            <Radio className="w-4 h-4" />
+            <span>Report Emergency (Citizen SOS)</span>
+          </button>
 
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <div className="bg-slate-800/60 p-4 rounded-xl border border-slate-700/50">
-                <p className="text-xs text-slate-400">Master Agent</p>
-                <p className="text-lg font-bold text-emerald-400">Active</p>
-                <p className="text-[11px] text-slate-500">AI Scoring & Routing</p>
-              </div>
-              <div className="bg-slate-800/60 p-4 rounded-xl border border-slate-700/50">
-                <p className="text-xs text-slate-400">Hospital Agent</p>
-                <p className="text-lg font-bold text-blue-400">5 Facilities</p>
-                <p className="text-[11px] text-slate-500">Beds & ALS Ambulances</p>
-              </div>
-              <div className="bg-slate-800/60 p-4 rounded-xl border border-slate-700/50">
-                <p className="text-xs text-slate-400">Police Agent</p>
-                <p className="text-lg font-bold text-indigo-400">4 Precincts</p>
-                <p className="text-[11px] text-slate-500">Severity Tier 1-5</p>
-              </div>
-              <div className="bg-slate-800/60 p-4 rounded-xl border border-slate-700/50">
-                <p className="text-xs text-slate-400">Fire & Disaster</p>
-                <p className="text-lg font-bold text-amber-400">4 Stations</p>
-                <p className="text-[11px] text-slate-500">NDRF + Hazmat Squads</p>
-              </div>
-            </div>
-          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('FEED')}
+            className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+              activeTab === 'FEED'
+                ? 'bg-red-600/20 text-red-400 border border-red-500/30'
+                : 'text-slate-400 hover:text-white hover:bg-slate-900'
+            }`}
+          >
+            <Activity className="w-4 h-4" />
+            <span>Realtime Incident Feed</span>
+          </button>
         </div>
 
-        {/* Right Sidebar */}
-        <div className="space-y-6">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
-            <h3 className="text-sm font-semibold text-white mb-3 flex items-center gap-2">
-              <Hospital className="w-4 h-4 text-blue-400" />
-              Regional Health Capacity
-            </h3>
-            <div className="space-y-3 text-xs">
-              <div className="flex justify-between items-center py-2 border-b border-slate-800">
-                <span className="text-slate-300">Central General Hospital</span>
-                <span className="text-emerald-400 font-semibold">120 Beds Free</span>
-              </div>
-              <div className="flex justify-between items-center py-2 border-b border-slate-800">
-                <span className="text-slate-300">St. Jude Medical Center</span>
-                <span className="text-emerald-400 font-semibold">75 Beds Free</span>
-              </div>
-              <div className="flex justify-between items-center py-2 border-b border-slate-800">
-                <span className="text-slate-300">Westside Memorial</span>
-                <span className="text-emerald-400 font-semibold">54 Beds Free</span>
-              </div>
-            </div>
+        {/* Dynamic Views */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-2">
+            {activeTab === 'REPORT' ? (
+              <IncidentReportForm onReportSubmitted={() => fetchReviewCount()} />
+            ) : (
+              <LiveIncidentFeed />
+            )}
+          </div>
+
+          {/* Side Overview Column */}
+          <div className="space-y-6">
+            <LiveIncidentFeed />
           </div>
         </div>
       </main>
 
+      {/* Manual Review Queue Modal */}
+      <ReviewQueueModal
+        isOpen={isReviewOpen}
+        onClose={() => setIsReviewOpen(false)}
+        onQueueUpdated={fetchReviewCount}
+      />
+
+      {/* Footer */}
       <footer className="border-t border-slate-800 px-6 py-4 text-center text-xs text-slate-500">
-        Aegis Multi-Agent Emergency System &bull; Phase 1 Complete
+        Aegis Autonomous Multi-Agent Emergency System &bull; Phase 2: Live Reporting & Master Coordinator
       </footer>
     </div>
   );

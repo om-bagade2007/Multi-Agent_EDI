@@ -47,3 +47,4 @@ export const config = {
     radiusKm: parseFloat(process.env.CITY_RADIUS_KM || '25'),
   },
 };
+

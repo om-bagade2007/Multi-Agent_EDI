@@ -23,3 +23,4 @@ export const SYSTEM_CONSTANTS = {
 
   DEFAULT_PAGINATION_LIMIT: 50,
 };
+

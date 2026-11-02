@@ -89,3 +89,4 @@ export class HospitalAgent extends BaseAgent {
     console.log(`[Hospital Agent] Dispatched MEDIC-101 to Incident ${incidentId} (ETA: ${estMinutes} min)`);
   }
 }
+

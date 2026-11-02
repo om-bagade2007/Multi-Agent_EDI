@@ -88,3 +88,4 @@ export class PoliceAgent extends BaseAgent {
     console.log(`[Police Agent] Dispatched PATROL-11 (${unitsToDispatch} units assigned) to Incident ${incidentId} (ETA: ${estMinutes} min)`);
   }
 }
+

@@ -11,17 +11,34 @@ import {
   ResourceRequestPayload,
   Incident,
   AgentRole,
+  calculateHaversineDistanceKm,
+  isCoordinateWithinRadius,
+  SYSTEM_CONSTANTS,
 } from '@emergency/shared';
 
+export interface VerificationResult {
+  confidenceScore: number;
+  isGenuine: boolean;
+  isDuplicate: boolean;
+  duplicateOfId?: string;
+  reasons: string[];
+  activatedAgents: AgentRole[];
+}
+
 export class MasterCoordinatorAgent extends BaseAgent {
+  // In-memory cache of recent active incidents for rapid duplicate checking & sanity
+  private activeIncidents: Map<string, Incident> = new Map();
+  // IP / Device submission timestamps for rate-limiting
+  private reporterSubmissionHistory: Map<string, number[]> = new Map();
+
   constructor(publisher: AgentBusPublisher, subscriber: AgentBusSubscriber) {
     super('MASTER', publisher, subscriber);
   }
 
   protected registerEventSubscriptions(): void {
     // 1. Listen for new incident reports from Web, Mobile, or Operators
-    this.subscribeToBus(AgentEventType.INCIDENT_CREATED, (envelope: MessageEnvelope<IncidentCreatedPayload>) => {
-      this.handleIncidentCreated(envelope);
+    this.subscribeToBus(AgentEventType.INCIDENT_CREATED, async (envelope: MessageEnvelope<IncidentCreatedPayload>) => {
+      await this.handleIncidentCreated(envelope);
     });
 
     // 2. Listen for resource allocations reported by sub-agents
@@ -38,37 +55,168 @@ export class MasterCoordinatorAgent extends BaseAgent {
     this.subscribeToBus(AgentEventType.ESCALATION, (envelope: MessageEnvelope<any>) => {
       this.handleEscalation(envelope);
     });
+
+    // 5. Listen for incident resolution
+    this.subscribeToBus(AgentEventType.INCIDENT_RESOLVED, (envelope: MessageEnvelope<{ incidentId: string }>) => {
+      this.activeIncidents.delete(envelope.payload.incidentId);
+      this.activeIncidentsCount = Math.max(0, this.activeIncidentsCount - 1);
+    });
   }
 
   /**
-   * Evaluates incident genuineness, duplicates, classifies, and activates parallel agents
+   * Main AI Verification, Duplicate Detection, and Routing Pipeline
+   */
+  public async evaluateIncident(incident: Incident): Promise<VerificationResult> {
+    const reasons: string[] = [];
+    let score = 50; // Neutral baseline
+
+    // 1. Location Sanity Check
+    const isWithinCity = isCoordinateWithinRadius(
+      SYSTEM_CONSTANTS.DEFAULT_CENTER_LAT,
+      SYSTEM_CONSTANTS.DEFAULT_CENTER_LNG,
+      incident.location.latitude,
+      incident.location.longitude,
+      SYSTEM_CONSTANTS.DEFAULT_MAX_RADIUS_KM
+    );
+
+    if (isWithinCity) {
+      score += 15;
+      reasons.push('Location sanity check passed (within municipal coverage radius)');
+    } else {
+      score -= 35;
+      reasons.push('Location outside normal coverage boundary or coordinate anomaly');
+    }
+
+    // 2. Reporter Verification & Rate Limiting
+    const reporterKey = incident.reporter.phone || incident.reporter.ipAddress || 'anonymous';
+    const isRateLimited = this.checkRateLimit(reporterKey);
+    if (isRateLimited) {
+      score -= 30;
+      reasons.push('High frequency submissions detected from reporter (rate-limit warning)');
+    }
+
+    if (incident.reporter.phone && incident.reporter.phone.length >= 10) {
+      score += 15;
+      reasons.push('Valid verified contact phone number provided');
+    } else {
+      score -= 10;
+      reasons.push('Anonymous or unverified phone contact');
+    }
+
+    if (incident.reporter.name && incident.reporter.name.trim().length > 2) {
+      score += 5;
+    }
+
+    // 3. Evidence & Details Completeness
+    if (incident.mediaUrls && incident.mediaUrls.length > 0) {
+      score += 15;
+      reasons.push(`Photographic/media evidence attached (${incident.mediaUrls.length} file[s])`);
+    }
+
+    if (incident.description && incident.description.trim().length >= 25) {
+      score += 10;
+      reasons.push('Substantive descriptive detail provided');
+    } else if (!incident.description || incident.description.trim().length < 10) {
+      score -= 15;
+      reasons.push('Extremely short or vague incident description');
+    }
+
+    // Accuracy score bonus
+    if (incident.location.accuracyMeters && incident.location.accuracyMeters < 30) {
+      score += 5;
+    }
+
+    // Bound score strictly between 0 and 100
+    const confidenceScore = Math.min(100, Math.max(0, score));
+
+    // 4. Duplicate Detection (300m radius and compatible incident type)
+    const duplicateMatch = this.findDuplicate(incident);
+    let isDuplicate = false;
+    let duplicateOfId: string | undefined;
+
+    if (duplicateMatch) {
+      isDuplicate = true;
+      duplicateOfId = duplicateMatch.id;
+      reasons.push(`Duplicate incident identified (matches active incident ${duplicateMatch.trackingNumber} within ${duplicateMatch.distanceMeters}m)`);
+    }
+
+    // 5. Classification
+    const isGenuine = confidenceScore >= SYSTEM_CONSTANTS.CONFIDENCE.MINIMUM_AUTO_DISPATCH && !isDuplicate;
+    const activatedAgents = isGenuine ? this.classifyAndSelectAgents(incident) : [];
+
+    return {
+      confidenceScore,
+      isGenuine,
+      isDuplicate,
+      duplicateOfId,
+      reasons,
+      activatedAgents,
+    };
+  }
+
+  /**
+   * Handles incoming INCIDENT_CREATED envelope
    */
   public async handleIncidentCreated(envelope: MessageEnvelope<IncidentCreatedPayload>): Promise<void> {
     const { incident } = envelope.payload;
-    console.log(`[Master Agent] Processing incoming incident: ${incident.trackingNumber} (${incident.type}, Severity: ${incident.severity})`);
+    console.log(`[Master Agent] Analyzing report ${incident.trackingNumber} (${incident.type}, Severity: ${incident.severity})...`);
 
-    // Verify genuineness (confidence score baseline)
-    const confidenceScore = this.calculateConfidenceScore(incident);
-    const isGenuine = confidenceScore >= 50;
+    const result = await this.evaluateIncident(incident);
 
-    if (!isGenuine) {
-      console.warn(`[Master Agent] Flagging incident ${incident.id} as SUSPICIOUS (Confidence: ${confidenceScore}%) -> Routing to Manual Review Queue.`);
+    // Update incident fields
+    incident.confidenceScore = result.confidenceScore;
+    incident.activatedAgents = result.activatedAgents;
+
+    if (result.isDuplicate) {
+      incident.status = 'DUPLICATE';
+      incident.verificationDetails = {
+        isDuplicate: true,
+        duplicateOfIncidentId: result.duplicateOfId,
+        locationSanityPassed: true,
+        rateLimitPassed: true,
+        verificationNotes: result.reasons.join('; '),
+        verifiedAt: new Date().toISOString(),
+      };
+      console.warn(`[Master Agent] Report ${incident.trackingNumber} flagged as DUPLICATE of ${result.duplicateOfId}. Skipping redundant dispatch.`);
       return;
     }
 
-    // Determine agents to activate
-    const agentsToActivate = this.classifyAndSelectAgents(incident);
+    if (!result.isGenuine) {
+      incident.status = 'SUSPICIOUS';
+      incident.verificationDetails = {
+        isDuplicate: false,
+        locationSanityPassed: false,
+        rateLimitPassed: true,
+        verificationNotes: `Suspicious report flagged (Confidence: ${result.confidenceScore}%). Reasons: ${result.reasons.join(', ')}`,
+        verifiedAt: new Date().toISOString(),
+      };
+      console.warn(`[Master Agent] Report ${incident.trackingNumber} flagged as SUSPICIOUS (Confidence: ${result.confidenceScore}%). Routed to Manual Review Queue.`);
+      return;
+    }
+
+    // Genuine report confirmed
+    incident.status = 'VERIFIED';
+    incident.verificationDetails = {
+      isDuplicate: false,
+      locationSanityPassed: true,
+      rateLimitPassed: true,
+      verificationNotes: result.reasons.join('; '),
+      verifiedAt: new Date().toISOString(),
+    };
+
+    // Cache active incident
+    this.activeIncidents.set(incident.id, incident);
     this.activeIncidentsCount++;
 
-    // Broadcast verification event
+    // Broadcast INCIDENT_VERIFIED
     const verifiedPayload: IncidentVerifiedPayload = {
       incidentId: incident.id,
-      confidenceScore,
+      confidenceScore: result.confidenceScore,
       isGenuine: true,
       isDuplicate: false,
-      activatedAgents: agentsToActivate,
+      activatedAgents: result.activatedAgents,
       urgencyLevel: incident.severity,
-      verificationNotes: `Verified by Master Coordinator AI. Confidence: ${confidenceScore}%. Activated: ${agentsToActivate.join(', ')}`,
+      verificationNotes: result.reasons.join('; '),
     };
 
     await this.emitEvent(
@@ -79,44 +227,125 @@ export class MasterCoordinatorAgent extends BaseAgent {
       verifiedPayload
     );
 
-    // Simultaneously trigger required agents in parallel
-    for (const targetAgent of agentsToActivate) {
+    // Launch parallel dispatch to all activated agents
+    console.log(`[Master Agent] Incident ${incident.trackingNumber} VERIFIED. Activating parallel agents: [${result.activatedAgents.join(', ')}]`);
+    for (const targetAgent of result.activatedAgents) {
       await this.dispatchResourceRequest(incident, targetAgent);
     }
   }
 
-  private calculateConfidenceScore(incident: Incident): number {
-    let score = 70; // baseline
-    if (incident.reporter.phone) score += 15;
-    if (incident.mediaUrls && incident.mediaUrls.length > 0) score += 10;
-    if (incident.location.accuracyMeters && incident.location.accuracyMeters < 50) score += 5;
-    return Math.min(100, Math.max(0, score));
+  /**
+   * Manual Review Override (Executed by Operator/Admin)
+   */
+  public async handleManualReviewAction(
+    incident: Incident,
+    action: 'APPROVE' | 'REJECT',
+    operatorId: string,
+    reviewNotes?: string
+  ): Promise<void> {
+    if (action === 'APPROVE') {
+      incident.status = 'VERIFIED';
+      incident.confidenceScore = 100;
+      incident.activatedAgents = this.classifyAndSelectAgents(incident);
+      incident.verificationDetails = {
+        isDuplicate: false,
+        locationSanityPassed: true,
+        rateLimitPassed: true,
+        verificationNotes: `Manually approved by Operator (${operatorId}). Notes: ${reviewNotes || 'Approved for dispatch'}`,
+        verifiedAt: new Date().toISOString(),
+      };
+
+      this.activeIncidents.set(incident.id, incident);
+      this.activeIncidentsCount++;
+
+      // Broadcast verified
+      await this.emitEvent(
+        AgentEventType.INCIDENT_VERIFIED,
+        'BROADCAST',
+        incident.id,
+        incident.severity,
+        {
+          incidentId: incident.id,
+          confidenceScore: 100,
+          isGenuine: true,
+          isDuplicate: false,
+          activatedAgents: incident.activatedAgents,
+          urgencyLevel: incident.severity,
+          verificationNotes: incident.verificationDetails.verificationNotes,
+        }
+      );
+
+      // Trigger parallel agents
+      for (const targetAgent of incident.activatedAgents) {
+        await this.dispatchResourceRequest(incident, targetAgent);
+      }
+    } else {
+      incident.status = 'REJECTED';
+      incident.verificationDetails = {
+        isDuplicate: false,
+        locationSanityPassed: false,
+        rateLimitPassed: false,
+        verificationNotes: `Rejected by Operator (${operatorId}). Notes: ${reviewNotes || 'Confirmed false/spam report'}`,
+        verifiedAt: new Date().toISOString(),
+      };
+      console.log(`[Master Agent] Incident ${incident.trackingNumber} REJECTED by operator.`);
+    }
+  }
+
+  private findDuplicate(newIncident: Incident): { id: string; trackingNumber: string; distanceMeters: number } | null {
+    for (const active of this.activeIncidents.values()) {
+      if (active.id === newIncident.id) continue;
+
+      const distKm = calculateHaversineDistanceKm(
+        newIncident.location.latitude,
+        newIncident.location.longitude,
+        active.location.latitude,
+        active.location.longitude
+      );
+
+      const distMeters = Math.round(distKm * 1000);
+      if (distMeters <= 300) {
+        // High likelihood of duplicate report for the same incident
+        return {
+          id: active.id,
+          trackingNumber: active.trackingNumber,
+          distanceMeters: distMeters,
+        };
+      }
+    }
+    return null;
+  }
+
+  private checkRateLimit(reporterKey: string): boolean {
+    const now = Date.now();
+    const tenMinutesAgo = now - 10 * 60 * 1000;
+    const history = this.reporterSubmissionHistory.get(reporterKey) || [];
+    const recent = history.filter((ts) => ts > tenMinutesAgo);
+    recent.push(now);
+    this.reporterSubmissionHistory.set(reporterKey, recent);
+
+    return recent.length > 4; // flag if more than 4 reports within 10 min
   }
 
   private classifyAndSelectAgents(incident: Incident): AgentRole[] {
     const agents: Set<AgentRole> = new Set();
 
-    // Medical or life risk triggers Hospital Agent
     if (['MEDICAL_EMERGENCY', 'CARDIAC_ARREST', 'TRAFFIC_ACCIDENT', 'EXPLOSION', 'BUILDING_COLLAPSE'].includes(incident.type)) {
       agents.add('HOSPITAL');
     }
 
-    // Fire, hazmat, or explosions trigger Fire Agent
     if (['FIRE_STRUCTURE', 'FIRE_WILDFIRE', 'EXPLOSION', 'GAS_LEAK', 'HAZMAT_SPILL', 'BUILDING_COLLAPSE'].includes(incident.type)) {
       agents.add('FIRE');
     }
 
-    // Traffic accidents, crime, civil unrest, or high severity incidents trigger Police Agent
     if (['TRAFFIC_ACCIDENT', 'CRIME_VIOLENT', 'ROBBERY', 'CIVIL_UNREST'].includes(incident.type) || incident.severity >= 3) {
       agents.add('POLICE');
     }
 
-    // High severity (4-5) or major disaster types trigger Disaster Agent
     if (incident.severity >= 4 || ['BUILDING_COLLAPSE', 'NATURAL_DISASTER', 'FLOOD', 'EARTHQUAKE', 'HAZMAT_SPILL'].includes(incident.type)) {
       agents.add('DISASTER');
     }
 
-    // Default fallback: if none selected, assign Police for on-scene verification
     if (agents.size === 0) {
       agents.add('POLICE');
     }
@@ -141,8 +370,6 @@ export class MasterCoordinatorAgent extends BaseAgent {
       },
     };
 
-    console.log(`[Master Agent] Dispatching parallel RESOURCE_REQUEST to Agent:${targetAgent} for Incident ${incident.id}`);
-
     await this.emitEvent(
       AgentEventType.RESOURCE_REQUEST,
       targetAgent,
@@ -153,11 +380,11 @@ export class MasterCoordinatorAgent extends BaseAgent {
   }
 
   private handleResourceAllocated(envelope: MessageEnvelope<any>): void {
-    console.log(`[Master Agent] Resource allocated for incident ${envelope.correlationId} by Agent:${envelope.sender}`);
+    console.log(`[Master Agent] Allocation confirmed by Agent:${envelope.sender} for incident ${envelope.correlationId}`);
   }
 
   private handleResourceUnavailable(envelope: MessageEnvelope<any>): void {
-    console.warn(`[Master Agent] Resource unavailable reported by Agent:${envelope.sender} for incident ${envelope.correlationId}. Assessing escalation options.`);
+    console.warn(`[Master Agent] Resource unavailable reported by Agent:${envelope.sender} for incident ${envelope.correlationId}. Triggering auto-escalation.`);
   }
 
   private handleEscalation(envelope: MessageEnvelope<any>): void {

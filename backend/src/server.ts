@@ -5,6 +5,8 @@ import { config } from './config/index.js';
 import { db } from './db/index.js';
 import { socketService } from './services/socketService.js';
 import { eventBus } from './services/eventBus.js';
+import { incidentService } from './services/incidentService.js';
+import { AgentClusterManager } from '../../agents/src/index.js';
 
 export function createApp() {
   const app = express();
@@ -20,11 +22,18 @@ export function createApp() {
       name: 'Multi-Agent Emergency Response System API Gateway',
       version: '1.0.0',
       status: 'OPERATIONAL',
-      phase: 'Phase 1: Architecture, Project Setup and Data Models',
+      phase: 'Phase 2: Incident Reporting Page and Master Coordinator Agent',
       endpoints: {
         health: '/api/health',
         city: '/api/city-info',
         resources: '/api/resources/summary',
+        incidents: {
+          create: 'POST /api/incidents',
+          list: 'GET /api/incidents',
+          reviewQueue: 'GET /api/incidents/review-queue',
+          reviewAction: 'POST /api/incidents/:id/review',
+          getById: 'GET /api/incidents/:id',
+        },
       },
       timestamp: new Date().toISOString(),
     });
@@ -33,8 +42,8 @@ export function createApp() {
   // Health check endpoint
   app.get('/api/health', (_req: Request, res: Response) => {
     try {
-      // Test DB responsiveness
       const hospitalCount = db.queryOne<{ count: number }>('SELECT count(*) as count FROM hospitals');
+      const incidentCount = db.queryOne<{ count: number }>('SELECT count(*) as count FROM incidents');
       res.json({
         status: 'UP',
         timestamp: new Date().toISOString(),
@@ -42,6 +51,7 @@ export function createApp() {
           provider: config.db.provider,
           status: 'CONNECTED',
           hospitalsConfigured: hospitalCount?.count || 0,
+          totalIncidents: incidentCount?.count || 0,
         },
         eventBus: {
           type: config.eventBus.type,
@@ -104,6 +114,162 @@ export function createApp() {
     }
   });
 
+  // ==========================================
+  // PHASE 2: INCIDENT REPORTING & MASTER AGENT
+  // ==========================================
+
+  // 1. Submit new incident report
+  app.post('/api/incidents', async (req: Request, res: Response) => {
+    try {
+      const {
+        type,
+        title,
+        description,
+        severity,
+        location,
+        reporter,
+        mediaUrls,
+        audioUrl,
+        submittedVia,
+      } = req.body;
+
+      if (!type || !description || !severity || !location?.latitude || !location?.longitude) {
+        return res.status(400).json({
+          error: 'Validation Error',
+          message: 'Missing required incident fields: type, description, severity (1-5), and location (latitude, longitude).',
+        });
+      }
+
+      if (severity < 1 || severity > 5) {
+        return res.status(400).json({
+          error: 'Validation Error',
+          message: 'Severity rating must be an integer between 1 and 5.',
+        });
+      }
+
+      // Capture client IP & user agent
+      const clientIp = req.headers['x-forwarded-for']?.toString() || req.socket.remoteAddress || '';
+      const clientUserAgent = req.headers['user-agent'] || '';
+
+      const incident = await incidentService.createIncident({
+        type,
+        title,
+        description,
+        severity: Number(severity) as any,
+        location: {
+          latitude: Number(location.latitude),
+          longitude: Number(location.longitude),
+          address: location.address,
+          landmark: location.landmark,
+          accuracyMeters: location.accuracyMeters,
+        },
+        reporter: {
+          name: reporter?.name,
+          phone: reporter?.phone,
+          ipAddress: clientIp,
+          userAgent: clientUserAgent,
+        },
+        mediaUrls: mediaUrls || [],
+        audioUrl,
+        submittedVia: submittedVia || 'WEB_PORTAL',
+      });
+
+      return res.status(201).json({
+        message: 'Incident report submitted and evaluated successfully',
+        incident,
+      });
+    } catch (err: any) {
+      console.error('[API] Failed to submit incident:', err);
+      return res.status(500).json({ error: 'Failed to process incident report', details: err.message });
+    }
+  });
+
+  // 2. Get list of incidents (with optional status filter)
+  app.get('/api/incidents', (req: Request, res: Response) => {
+    try {
+      const status = req.query.status as string | undefined;
+      const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 50;
+      const incidents = incidentService.getIncidents({ status, limit });
+      res.json({ incidents, count: incidents.length });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 3. Get suspicious incidents awaiting manual review
+  app.get('/api/incidents/review-queue', (_req: Request, res: Response) => {
+    try {
+      const reviewQueue = incidentService.getReviewQueue();
+      res.json({
+        reviewQueue,
+        count: reviewQueue.length,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 4. Operator manual review action (Approve or Reject suspicious report)
+  app.post('/api/incidents/:id/review', async (req: Request, res: Response) => {
+    try {
+      const { id } = req.params;
+      const { action, notes, operatorId } = req.body;
+
+      if (!action || !['APPROVE', 'REJECT'].includes(action)) {
+        return res.status(400).json({
+          error: "Invalid action. Must be 'APPROVE' or 'REJECT'",
+        });
+      }
+
+      const updatedIncident = await incidentService.reviewIncident(
+        id,
+        action,
+        operatorId || 'operator-admin',
+        notes
+      );
+
+      if (!updatedIncident) {
+        return res.status(404).json({ error: `Incident ${id} not found` });
+      }
+
+      return res.json({
+        message: `Incident ${id} successfully reviewed with action: ${action}`,
+        incident: updatedIncident,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 5. Get incident details by ID (including allocations and logs)
+  app.get('/api/incidents/:id', (req: Request, res: Response) => {
+    try {
+      const { id } = req.params;
+      const result = incidentService.getIncidentById(id);
+      if (!result.incident) {
+        return res.status(404).json({ error: `Incident ${id} not found` });
+      }
+      return res.json(result);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 6. Photo upload endpoint (simulated / base64 payload handler)
+  app.post('/api/incidents/upload', (req: Request, res: Response) => {
+    try {
+      const { fileName, fileType, base64 } = req.body;
+      if (!base64) {
+        return res.status(400).json({ error: 'No image payload provided' });
+      }
+      // Return simulated secure storage URL
+      const mockUrl = `https://cdn.aegis.gov/evidence/${Date.now()}-${fileName || 'incident_photo.jpg'}`;
+      return res.json({ url: mockUrl, fileType: fileType || 'image/jpeg' });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
   // Global error handler
   app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     console.error('[API Error]:', err);
@@ -121,6 +287,16 @@ export function startServer() {
   const server = http.createServer(app);
 
   socketService.init(server, config.corsOrigins);
+
+  // Initialize and run the 5-Agent Cluster concurrently
+  const agentCluster = new AgentClusterManager(
+    async (envelope) => eventBus.publish(envelope),
+    (eventType, handler) => eventBus.subscribe(eventType, handler)
+  );
+
+  agentCluster.startAll().catch((err) => {
+    console.error('[AgentCluster] Startup error:', err);
+  });
 
   server.listen(config.port, config.host, () => {
     console.log(`[Backend] Emergency Response API running at http://${config.host}:${config.port}`);

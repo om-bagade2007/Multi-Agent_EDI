@@ -85,3 +85,4 @@ export class DisasterAgent extends BaseAgent {
     console.log(`[Disaster Agent] Deployed NDRF-BAT-05-ALPHA to Incident ${incidentId} (ETA: ${estMinutes} min)`);
   }
 }
+

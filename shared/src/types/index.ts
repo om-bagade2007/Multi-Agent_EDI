@@ -349,3 +349,4 @@ export interface AuditLog {
   status: 'SUCCESS' | 'FAILURE' | 'WARNING';
   timestamp: string;
 }
+
