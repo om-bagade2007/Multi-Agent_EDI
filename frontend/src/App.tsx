@@ -1,11 +1,21 @@
 import { useState, useEffect } from 'react';
-import { ShieldAlert, Activity, Radio, PhoneCall, AlertOctagon } from 'lucide-react';
+import {
+  ShieldAlert,
+  Activity,
+  Radio,
+  PhoneCall,
+  AlertOctagon,
+  Hospital,
+  Building2,
+} from 'lucide-react';
 import { IncidentReportForm } from './components/IncidentReportForm.js';
 import { LiveIncidentFeed } from './components/LiveIncidentFeed.js';
 import { ReviewQueueModal } from './components/ReviewQueueModal.js';
+import { HospitalBedTracker } from './components/HospitalBedTracker.js';
+import { HospitalStaffPortal } from './components/HospitalStaffPortal.js';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'REPORT' | 'FEED'>('REPORT');
+  const [activeTab, setActiveTab] = useState<'REPORT' | 'HOSPITALS' | 'STAFF' | 'FEED'>('REPORT');
   const [isReviewOpen, setIsReviewOpen] = useState(false);
   const [pendingReviewCount, setPendingReviewCount] = useState(0);
 
@@ -35,8 +45,8 @@ export default function App() {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-black tracking-tight text-white">AEGIS EMERGENCY</h1>
-              <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-red-500/20 text-red-400 border border-red-500/30">
-                Phase 2: Master Coordinator
+              <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-400 border border-blue-500/30">
+                Phase 3: Hospital Agent & Bed Grid
               </span>
             </div>
             <p className="text-xs text-slate-400">Autonomous Multi-Agent Crisis Telemetry & Dispatch Grid</p>
@@ -74,11 +84,11 @@ export default function App() {
       {/* Main Body */}
       <main className="flex-1 max-w-7xl mx-auto w-full p-6">
         {/* Navigation Tabs */}
-        <div className="flex items-center space-x-2 mb-6 border-b border-slate-800 pb-3">
+        <div className="flex items-center space-x-2 mb-6 border-b border-slate-800 pb-3 overflow-x-auto">
           <button
             type="button"
             onClick={() => setActiveTab('REPORT')}
-            className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+            className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
               activeTab === 'REPORT'
                 ? 'bg-red-600/20 text-red-400 border border-red-500/30'
                 : 'text-slate-400 hover:text-white hover:bg-slate-900'
@@ -90,33 +100,73 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => setActiveTab('HOSPITALS')}
+            className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
+              activeTab === 'HOSPITALS'
+                ? 'bg-blue-600/20 text-blue-400 border border-blue-500/30'
+                : 'text-slate-400 hover:text-white hover:bg-slate-900'
+            }`}
+          >
+            <Hospital className="w-4 h-4" />
+            <span>Nearby Hospitals & Bed Tracker</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('STAFF')}
+            className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
+              activeTab === 'STAFF'
+                ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30'
+                : 'text-slate-400 hover:text-white hover:bg-slate-900'
+            }`}
+          >
+            <Building2 className="w-4 h-4" />
+            <span>Hospital Staff Dashboard</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('FEED')}
-            className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+            className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
               activeTab === 'FEED'
-                ? 'bg-red-600/20 text-red-400 border border-red-500/30'
+                ? 'bg-emerald-600/20 text-emerald-400 border border-emerald-500/30'
                 : 'text-slate-400 hover:text-white hover:bg-slate-900'
             }`}
           >
             <Activity className="w-4 h-4" />
-            <span>Realtime Incident Feed</span>
+            <span>Realtime Incident Stream</span>
           </button>
         </div>
 
         {/* Dynamic Views */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2">
-            {activeTab === 'REPORT' ? (
+        {activeTab === 'REPORT' && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2">
               <IncidentReportForm onReportSubmitted={() => fetchReviewCount()} />
-            ) : (
+            </div>
+            <div className="space-y-6">
               <LiveIncidentFeed />
-            )}
+            </div>
           </div>
+        )}
 
-          {/* Side Overview Column */}
-          <div className="space-y-6">
+        {activeTab === 'HOSPITALS' && (
+          <div className="grid grid-cols-1 gap-6">
+            <HospitalBedTracker />
+          </div>
+        )}
+
+        {activeTab === 'STAFF' && (
+          <div className="grid grid-cols-1 gap-6">
+            <HospitalStaffPortal />
+          </div>
+        )}
+
+        {activeTab === 'FEED' && (
+          <div className="grid grid-cols-1 gap-6">
             <LiveIncidentFeed />
           </div>
-        </div>
+        )}
       </main>
 
       {/* Manual Review Queue Modal */}
@@ -128,7 +178,7 @@ export default function App() {
 
       {/* Footer */}
       <footer className="border-t border-slate-800 px-6 py-4 text-center text-xs text-slate-500">
-        Aegis Autonomous Multi-Agent Emergency System &bull; Phase 2: Live Reporting & Master Coordinator
+        Aegis Autonomous Multi-Agent Emergency System &bull; Phase 3: Hospital Agent, Bed Management & Shortest-Route Dispatch
       </footer>
     </div>
   );

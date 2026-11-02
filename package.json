@@ -13,6 +13,7 @@
   "scripts": {
     "test:phase1": "node --import tsx/esm backend/src/test-phase1.ts || npx tsx backend/src/test-phase1.ts",
     "test:phase2": "node --import tsx/esm backend/src/test-phase2.ts || npx tsx backend/src/test-phase2.ts",
+    "test:phase3": "node --import tsx/esm backend/src/test-phase3.ts || npx tsx backend/src/test-phase3.ts",
     "seed": "npx tsx backend/src/db/seed.ts",
     "dev:backend": "npx tsx backend/src/server.ts",
     "dev:frontend": "npm run dev --prefix frontend",

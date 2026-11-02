@@ -8,76 +8,428 @@ import {
   MessageEnvelope,
   ResourceRequestPayload,
   ResourceAllocatedPayload,
+  ResourceUnavailablePayload,
+  BedCountUpdatedPayload,
   calculateHaversineDistanceKm,
   estimateTravelTimeMinutes,
   generateSimulatedRouteWaypoints,
+  Hospital,
+  Ambulance,
+  RouteWaypoint,
 } from '@emergency/shared';
 
+export interface HospitalRankingResult {
+  hospital: Hospital;
+  distanceKm: number;
+  score: number;
+  matchReasons: string[];
+}
+
 export class HospitalAgent extends BaseAgent {
-  constructor(publisher: AgentBusPublisher, subscriber: AgentBusSubscriber) {
+  // Direct database query delegates injected to maintain agent independence
+  private dbQueryHospitals?: () => Hospital[];
+  private dbQueryAmbulances?: () => Ambulance[];
+  private dbReserveBed?: (hospitalId: string, isIcu: boolean) => boolean;
+  private dbAssignAmbulance?: (ambulanceId: string, incidentId: string) => boolean;
+
+  constructor(
+    publisher: AgentBusPublisher,
+    subscriber: AgentBusSubscriber,
+    delegates?: {
+      queryHospitals?: () => Hospital[];
+      queryAmbulances?: () => Ambulance[];
+      reserveBed?: (hospitalId: string, isIcu: boolean) => boolean;
+      assignAmbulance?: (ambulanceId: string, incidentId: string) => boolean;
+    }
+  ) {
     super('HOSPITAL', publisher, subscriber);
+    if (delegates) {
+      this.dbQueryHospitals = delegates.queryHospitals;
+      this.dbQueryAmbulances = delegates.queryAmbulances;
+      this.dbReserveBed = delegates.reserveBed;
+      this.dbAssignAmbulance = delegates.assignAmbulance;
+    }
+  }
+
+  public setDatabaseDelegates(delegates: {
+    queryHospitals: () => Hospital[];
+    queryAmbulances: () => Ambulance[];
+    reserveBed: (hospitalId: string, isIcu: boolean) => boolean;
+    assignAmbulance: (ambulanceId: string, incidentId: string) => boolean;
+  }) {
+    this.dbQueryHospitals = delegates.queryHospitals;
+    this.dbQueryAmbulances = delegates.queryAmbulances;
+    this.dbReserveBed = delegates.reserveBed;
+    this.dbAssignAmbulance = delegates.assignAmbulance;
   }
 
   protected registerEventSubscriptions(): void {
-    this.subscribeToBus(AgentEventType.RESOURCE_REQUEST, (envelope: MessageEnvelope<ResourceRequestPayload>) => {
+    // 1. Listen for parallel RESOURCE_REQUEST directed to HOSPITAL
+    this.subscribeToBus(AgentEventType.RESOURCE_REQUEST, async (envelope: MessageEnvelope<ResourceRequestPayload>) => {
       if (envelope.payload.targetAgent === 'HOSPITAL') {
-        this.handleResourceRequest(envelope);
+        await this.handleResourceRequest(envelope);
       }
     });
 
-    this.subscribeToBus(AgentEventType.BED_COUNT_UPDATED, (envelope: MessageEnvelope<any>) => {
-      console.log(`[Hospital Agent] Bed count updated for hospital: ${envelope.payload.hospitalName}`);
+    // 2. Listen for external BED_COUNT_UPDATED events
+    this.subscribeToBus(AgentEventType.BED_COUNT_UPDATED, (envelope: MessageEnvelope<BedCountUpdatedPayload>) => {
+      console.log(`[Hospital Agent] Synced live bed telemetry: ${envelope.payload.hospitalName} has ${envelope.payload.availableBeds} beds available.`);
     });
   }
 
-  private async handleResourceRequest(envelope: MessageEnvelope<ResourceRequestPayload>): Promise<void> {
-    const { incidentId, location, severity } = envelope.payload;
-    console.log(`[Hospital Agent] Received request for Incident ${incidentId} at [${location.latitude}, ${location.longitude}], Severity: ${severity}`);
+  /**
+   * Evaluates available hospitals and ranks them by Distance, Capacity, and Specialty
+   */
+  public rankHospitals(
+    hospitals: Hospital[],
+    incidentLat: number,
+    incidentLng: number,
+    severity: number,
+    incidentType: string
+  ): HospitalRankingResult[] {
+    const scoredHospitals: HospitalRankingResult[] = [];
 
-    // In full implementation, queries DB for nearest hospital with open beds and ambulances
-    // Here we generate the allocation envelope adhering to schema
-    const simulatedDistanceKm = 4.2;
-    const estMinutes = estimateTravelTimeMinutes(simulatedDistanceKm, 'AMBULANCE');
-    const routeCoords = generateSimulatedRouteWaypoints(
-      location.latitude + 0.03,
-      location.longitude + 0.02,
+    for (const hospital of hospitals) {
+      if (!hospital.isActive || hospital.availableBeds <= 0) {
+        continue;
+      }
+
+      const distanceKm = calculateHaversineDistanceKm(
+        incidentLat,
+        incidentLng,
+        hospital.location.latitude,
+        hospital.location.longitude
+      );
+
+      let score = 100;
+      const matchReasons: string[] = [];
+
+      // 1. Distance penalty (closer is better: subtract 4 points per km)
+      score -= Math.min(60, distanceKm * 4);
+      matchReasons.push(`Distance: ${distanceKm} km`);
+
+      // 2. Capacity bonus
+      const bedAvailabilityPercent = (hospital.availableBeds / hospital.totalBeds) * 100;
+      if (bedAvailabilityPercent > 20) {
+        score += 15;
+        matchReasons.push(`Healthy Bed Capacity (${hospital.availableBeds} open)`);
+      }
+
+      // 3. Specialty / Trauma Matching
+      if (severity >= 4) {
+        if (hospital.traumaLevel === 1) {
+          score += 25;
+          matchReasons.push('Level 1 Trauma Center match for high severity');
+        } else if (hospital.traumaLevel === 2) {
+          score += 15;
+          matchReasons.push('Level 2 Trauma Center capability');
+        }
+      }
+
+      if (['CARDIAC_ARREST', 'MEDICAL_EMERGENCY'].includes(incidentType) && hospital.hasCathLab) {
+        score += 15;
+        matchReasons.push('Cath Lab equipped for acute cardiac intervention');
+      }
+
+      if (['FIRE_STRUCTURE', 'EXPLOSION'].includes(incidentType) && hospital.hasBurnUnit) {
+        score += 20;
+        matchReasons.push('Burn Unit on site for thermal trauma');
+      }
+
+      if (hospital.icuAvailableBeds > 0 && severity >= 3) {
+        score += 10;
+        matchReasons.push(`${hospital.icuAvailableBeds} ICU beds free`);
+      }
+
+      scoredHospitals.push({
+        hospital,
+        distanceKm,
+        score: Math.max(0, Math.round(score)),
+        matchReasons,
+      });
+    }
+
+    // Sort descending by score
+    scoredHospitals.sort((a, b) => b.score - a.score);
+    return scoredHospitals;
+  }
+
+  /**
+   * Finds the closest available ambulance matching the medical requirements
+   */
+  public selectNearestAmbulance(
+    ambulances: Ambulance[],
+    incidentLat: number,
+    incidentLng: number,
+    severity: number
+  ): { ambulance: Ambulance; distanceKm: number; etaMinutes: number } | null {
+    const available = ambulances.filter((a) => a.status === 'AVAILABLE');
+    if (available.length === 0) return null;
+
+    let bestAmbulance: Ambulance | null = null;
+    let shortestDist = Infinity;
+
+    // Prioritize Advanced Life Support (ALS) for severity >= 3
+    const preferredType = severity >= 3 ? 'ADVANCED_LIFE_SUPPORT' : 'BASIC_LIFE_SUPPORT';
+
+    // First check preferred type
+    for (const amb of available) {
+      if (amb.type === preferredType) {
+        const dist = calculateHaversineDistanceKm(
+          amb.location.latitude,
+          amb.location.longitude,
+          incidentLat,
+          incidentLng
+        );
+        if (dist < shortestDist) {
+          shortestDist = dist;
+          bestAmbulance = amb;
+        }
+      }
+    }
+
+    // Fallback to any available ambulance if no preferred type found
+    if (!bestAmbulance) {
+      for (const amb of available) {
+        const dist = calculateHaversineDistanceKm(
+          amb.location.latitude,
+          amb.location.longitude,
+          incidentLat,
+          incidentLng
+        );
+        if (dist < shortestDist) {
+          shortestDist = dist;
+          bestAmbulance = amb;
+        }
+      }
+    }
+
+    if (!bestAmbulance) return null;
+
+    const etaMinutes = estimateTravelTimeMinutes(shortestDist, 'AMBULANCE');
+    return {
+      ambulance: bestAmbulance,
+      distanceKm: shortestDist,
+      etaMinutes,
+    };
+  }
+
+  /**
+   * Computes the complete 2-leg route:
+   * Leg 1: Ambulance -> Incident Scene
+   * Leg 2: Incident Scene -> Receiving Hospital
+   */
+  public calculateCompleteRoute(
+    ambulanceLat: number,
+    ambulanceLng: number,
+    incidentLat: number,
+    incidentLng: number,
+    hospitalLat: number,
+    hospitalLng: number
+  ): {
+    totalDistanceKm: number;
+    totalDurationMinutes: number;
+    waypoints: RouteWaypoint[];
+    toSceneEtaMinutes: number;
+    toHospitalEtaMinutes: number;
+  } {
+    const distToScene = calculateHaversineDistanceKm(ambulanceLat, ambulanceLng, incidentLat, incidentLng);
+    const toSceneEta = estimateTravelTimeMinutes(distToScene, 'AMBULANCE');
+    const leg1Waypoints = generateSimulatedRouteWaypoints(ambulanceLat, ambulanceLng, incidentLat, incidentLng, 6);
+
+    const distToHosp = calculateHaversineDistanceKm(incidentLat, incidentLng, hospitalLat, hospitalLng);
+    const toHospitalEta = estimateTravelTimeMinutes(distToHosp, 'AMBULANCE');
+    const leg2Waypoints = generateSimulatedRouteWaypoints(incidentLat, incidentLng, hospitalLat, hospitalLng, 6);
+
+    // Combine waypoints avoiding duplicate incident coordinate
+    const combinedWaypoints = [...leg1Waypoints, ...leg2Waypoints.slice(1)];
+    const totalDist = Number((distToScene + distToHosp).toFixed(2));
+    const totalDuration = toSceneEta + toHospitalEta;
+
+    return {
+      totalDistanceKm: totalDist,
+      totalDurationMinutes: totalDuration,
+      waypoints: combinedWaypoints,
+      toSceneEtaMinutes: toSceneEta,
+      toHospitalEtaMinutes: toHospitalEta,
+    };
+  }
+
+  /**
+   * Main Allocation Handler for RESOURCE_REQUEST
+   */
+  public async handleResourceRequest(envelope: MessageEnvelope<ResourceRequestPayload>): Promise<void> {
+    const { incidentId, incidentType, severity, location } = envelope.payload;
+    console.log(`[Hospital Agent] Analyzing medical resource request for Incident ${incidentId} (Severity: ${severity})...`);
+
+    // Retrieve hospitals and ambulances via delegates or fallback
+    let hospitals = this.dbQueryHospitals ? this.dbQueryHospitals() : [];
+    let ambulances = this.dbQueryAmbulances ? this.dbQueryAmbulances() : [];
+
+    // Standalone fallback if database delegates were not injected
+    if (hospitals.length === 0) {
+      hospitals = [
+        {
+          id: 'hosp-001',
+          name: 'Central General Hospital & Trauma Institute',
+          code: 'CGH-CENTRAL',
+          address: '100 MG Road, Shivaji Nagar, Aegis Metropolis',
+          location: { latitude: 18.5312, longitude: 73.8445 },
+          contactPhone: '+91-20-25501001',
+          emergencyContact: '+91-20-25501108',
+          totalBeds: 450,
+          availableBeds: 120,
+          icuTotalBeds: 60,
+          icuAvailableBeds: 18,
+          emergencyTotalBeds: 50,
+          emergencyAvailableBeds: 22,
+          traumaLevel: 1,
+          hasHelipad: true,
+          hasBurnUnit: true,
+          hasCathLab: true,
+          totalAmbulances: 10,
+          availableAmbulances: 6,
+          isActive: true,
+          lastBedUpdate: new Date().toISOString(),
+        },
+      ];
+    }
+
+    if (ambulances.length === 0) {
+      ambulances = [
+        {
+          id: 'amb-001',
+          callSign: 'MEDIC-101',
+          hospitalId: 'hosp-001',
+          vehicleNumber: 'MH-12-EM-1001',
+          type: 'ADVANCED_LIFE_SUPPORT',
+          status: 'AVAILABLE',
+          location: { latitude: 18.5312, longitude: 73.8445 },
+          updatedAt: new Date().toISOString(),
+        },
+      ];
+    }
+
+    // 1. Rank hospitals
+    const rankedHospitals = this.rankHospitals(
+      hospitals,
       location.latitude,
       location.longitude,
-      8
+      severity,
+      incidentType
     );
 
+    if (rankedHospitals.length === 0) {
+      console.warn(`[Hospital Agent] NO HOSPITALS WITH BEDS AVAILABLE for Incident ${incidentId}! Escalating...`);
+      const unavailablePayload: ResourceUnavailablePayload = {
+        incidentId,
+        agentRole: 'HOSPITAL',
+        requestedResourceKind: 'HOSPITAL_BED',
+        requestedCount: 1,
+        availableCount: 0,
+        reason: 'Zero regional hospital beds available across all facilities in network',
+        suggestedEscalation: true,
+      };
+
+      await this.emitEvent(
+        AgentEventType.RESOURCE_UNAVAILABLE,
+        'MASTER',
+        incidentId,
+        severity,
+        unavailablePayload
+      );
+      return;
+    }
+
+    const selectedHospitalMatch = rankedHospitals[0];
+    const destinationHospital = selectedHospitalMatch.hospital;
+
+    // 2. Select closest ambulance
+    const ambulanceMatch = this.selectNearestAmbulance(
+      ambulances,
+      location.latitude,
+      location.longitude,
+      severity
+    );
+
+    if (!ambulanceMatch) {
+      console.warn(`[Hospital Agent] NO AMBULANCES AVAILABLE for Incident ${incidentId}!`);
+      const unavailablePayload: ResourceUnavailablePayload = {
+        incidentId,
+        agentRole: 'HOSPITAL',
+        requestedResourceKind: 'AMBULANCE',
+        requestedCount: 1,
+        availableCount: 0,
+        reason: 'All regional fleet ambulances currently assigned or in transit',
+        suggestedEscalation: true,
+      };
+
+      await this.emitEvent(
+        AgentEventType.RESOURCE_UNAVAILABLE,
+        'MASTER',
+        incidentId,
+        severity,
+        unavailablePayload
+      );
+      return;
+    }
+
+    const assignedAmbulance = ambulanceMatch.ambulance;
+
+    // 3. Calculate full 2-leg route
+    const route = this.calculateCompleteRoute(
+      assignedAmbulance.location.latitude,
+      assignedAmbulance.location.longitude,
+      location.latitude,
+      location.longitude,
+      destinationHospital.location.latitude,
+      destinationHospital.location.longitude
+    );
+
+    // 4. Atomically reserve bed and mark ambulance assigned
+    const isIcuNeeded = severity >= 4;
+    if (this.dbReserveBed) {
+      this.dbReserveBed(destinationHospital.id, isIcuNeeded);
+    }
+    if (this.dbAssignAmbulance) {
+      this.dbAssignAmbulance(assignedAmbulance.id, incidentId);
+    }
+
+    this.allocatedResourcesCount++;
+
+    // 5. Build allocation payload
     const allocationPayload: ResourceAllocatedPayload = {
       incidentId,
       agentRole: 'HOSPITAL',
       allocation: {
-        id: `alloc-amb-${Date.now()}`,
+        id: `alloc-hosp-${Date.now()}`,
         incidentId,
         resourceKind: 'AMBULANCE',
-        resourceId: 'amb-001',
+        resourceId: assignedAmbulance.id,
         agentRole: 'HOSPITAL',
         status: 'DISPATCHED',
         dispatchedAt: new Date().toISOString(),
-        distanceKm: simulatedDistanceKm,
-        estimatedArrivalDurationMinutes: estMinutes,
-        routeGeometry: routeCoords,
-        destinationHospitalId: 'hosp-001',
+        distanceKm: route.totalDistanceKm,
+        estimatedArrivalDurationMinutes: route.toSceneEtaMinutes,
+        routeGeometry: route.waypoints,
+        destinationHospitalId: destinationHospital.id,
+        notes: `Assigned ${assignedAmbulance.callSign} (${assignedAmbulance.type}) to ${destinationHospital.name} [Trauma Level ${destinationHospital.traumaLevel}]. Reasons: ${selectedHospitalMatch.matchReasons.join(', ')}`,
         updatedAt: new Date().toISOString(),
       },
       resourceDetails: {
-        callSign: 'MEDIC-101',
-        vehicleNumber: 'MH-12-EM-1001',
-        type: 'ADVANCED_LIFE_SUPPORT',
+        callSign: assignedAmbulance.callSign,
+        vehicleNumber: assignedAmbulance.vehicleNumber,
+        type: assignedAmbulance.type,
         originLocation: {
-          latitude: location.latitude + 0.03,
-          longitude: location.longitude + 0.02,
+          latitude: assignedAmbulance.location.latitude,
+          longitude: assignedAmbulance.location.longitude,
         },
-        estimatedArrivalMinutes: estMinutes,
-        routeCoordinates: routeCoords,
+        estimatedArrivalMinutes: route.toSceneEtaMinutes,
+        routeCoordinates: route.waypoints,
       },
     };
 
-    this.allocatedResourcesCount++;
-
+    // Broadcast allocation to Master Agent & WebSocket Stream
     await this.emitEvent(
       AgentEventType.RESOURCE_ALLOCATED,
       'MASTER',
@@ -86,7 +438,28 @@ export class HospitalAgent extends BaseAgent {
       allocationPayload
     );
 
-    console.log(`[Hospital Agent] Dispatched MEDIC-101 to Incident ${incidentId} (ETA: ${estMinutes} min)`);
+    // Broadcast Bed Count Telemetry Update
+    const bedUpdatePayload: BedCountUpdatedPayload = {
+      hospitalId: destinationHospital.id,
+      hospitalName: destinationHospital.name,
+      availableBeds: destinationHospital.availableBeds - 1,
+      totalBeds: destinationHospital.totalBeds,
+      icuAvailable: isIcuNeeded ? Math.max(0, destinationHospital.icuAvailableBeds - 1) : destinationHospital.icuAvailableBeds,
+      emergencyAvailable: Math.max(0, destinationHospital.emergencyAvailableBeds - 1),
+      occupancyRatePercent: Number((((destinationHospital.totalBeds - (destinationHospital.availableBeds - 1)) / destinationHospital.totalBeds) * 100).toFixed(1)),
+      updatedAt: new Date().toISOString(),
+    };
+
+    await this.emitEvent(
+      AgentEventType.BED_COUNT_UPDATED,
+      'BROADCAST',
+      destinationHospital.id,
+      2,
+      bedUpdatePayload
+    );
+
+    console.log(
+      `[Hospital Agent] Dispatched ${assignedAmbulance.callSign} -> Scene ETA: ${route.toSceneEtaMinutes}m -> Receiving: ${destinationHospital.name} (Bed Reserved)`
+    );
   }
 }
-

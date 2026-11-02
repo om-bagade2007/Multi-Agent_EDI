@@ -6,6 +6,7 @@ import { db } from './db/index.js';
 import { socketService } from './services/socketService.js';
 import { eventBus } from './services/eventBus.js';
 import { incidentService } from './services/incidentService.js';
+import { hospitalService } from './services/hospitalService.js';
 import { AgentClusterManager } from '../../agents/src/index.js';
 
 export function createApp() {
@@ -265,6 +266,111 @@ export function createApp() {
       // Return simulated secure storage URL
       const mockUrl = `https://cdn.aegis.gov/evidence/${Date.now()}-${fileName || 'incident_photo.jpg'}`;
       return res.json({ url: mockUrl, fileType: fileType || 'image/jpeg' });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ==========================================
+  // PHASE 3: HOSPITAL AGENT & BED MANAGEMENT
+  // ==========================================
+
+  // 1. Hospital Staff Login
+  app.post('/api/auth/hospital-login', async (req: Request, res: Response) => {
+    try {
+      const { email, password } = req.body;
+      if (!email || !password) {
+        return res.status(400).json({ error: 'Email and password required' });
+      }
+
+      const authResult = await hospitalService.authenticateStaff(email, password);
+      if (!authResult) {
+        return res.status(401).json({ error: 'Invalid email or password' });
+      }
+
+      return res.json({
+        message: 'Hospital authentication successful',
+        user: authResult.user,
+        token: authResult.token,
+        hospital: authResult.hospital,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 2. List all hospitals with live capacity
+  app.get('/api/hospitals', (_req: Request, res: Response) => {
+    try {
+      const hospitals = hospitalService.getAllHospitals();
+      return res.json({ hospitals, count: hospitals.length });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 3. Get single hospital details
+  app.get('/api/hospitals/:id', (req: Request, res: Response) => {
+    try {
+      const { id } = req.params;
+      const hospital = hospitalService.getHospitalById(id);
+      if (!hospital) {
+        return res.status(404).json({ error: `Hospital ${id} not found` });
+      }
+      const ambulances = hospitalService.getAmbulancesByHospital(hospital.id);
+      const history = hospitalService.getBedHistory(hospital.id, 10);
+
+      return res.json({
+        hospital,
+        ambulances,
+        bedHistory: history,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 4. Update hospital bed inventory (Executed by Hospital Staff)
+  app.put('/api/hospitals/:id/beds', async (req: Request, res: Response) => {
+    try {
+      const { id } = req.params;
+      const { availableBeds, icuAvailableBeds, emergencyAvailableBeds, availableAmbulances, totalBeds, updatedByUserId } = req.body;
+
+      if (availableBeds === undefined || availableBeds < 0) {
+        return res.status(400).json({ error: 'availableBeds must be a non-negative number' });
+      }
+
+      const updated = await hospitalService.updateBeds(
+        id,
+        {
+          availableBeds: Number(availableBeds),
+          icuAvailableBeds: icuAvailableBeds !== undefined ? Number(icuAvailableBeds) : undefined,
+          emergencyAvailableBeds: emergencyAvailableBeds !== undefined ? Number(emergencyAvailableBeds) : undefined,
+          availableAmbulances: availableAmbulances !== undefined ? Number(availableAmbulances) : undefined,
+          totalBeds: totalBeds !== undefined ? Number(totalBeds) : undefined,
+        },
+        updatedByUserId
+      );
+
+      if (!updated) {
+        return res.status(404).json({ error: `Hospital ${id} not found` });
+      }
+
+      return res.json({
+        message: 'Hospital bed inventory updated and broadcasted live',
+        hospital: updated,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 5. Get ambulances of a hospital
+  app.get('/api/hospitals/:id/ambulances', (req: Request, res: Response) => {
+    try {
+      const { id } = req.params;
+      const ambulances = hospitalService.getAmbulancesByHospital(id);
+      return res.json({ ambulances, count: ambulances.length });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
