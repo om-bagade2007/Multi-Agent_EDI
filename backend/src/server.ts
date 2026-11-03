@@ -8,6 +8,7 @@ import { eventBus } from './services/eventBus.js';
 import { incidentService } from './services/incidentService.js';
 import { hospitalService } from './services/hospitalService.js';
 import { dispatchService } from './services/dispatchService.js';
+import { disasterService } from './services/disasterService.js';
 import { AgentClusterManager } from '../../agents/src/index.js';
 
 export function createApp() {
@@ -426,6 +427,155 @@ export function createApp() {
     try {
       const missions = dispatchService.getActiveMissions();
       return res.json({ missions, count: missions.length });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ============================================================================
+  // DISASTER & CIVIL DEFENSE ENDPOINTS (PHASE 5)
+  // ============================================================================
+
+  // 1. Get all disaster response battalions (NDRF / SDRF)
+  app.get('/api/disaster/teams', (_req: Request, res: Response) => {
+    try {
+      const teams = disasterService.getAllDisasterTeams();
+      return res.json({ teams, count: teams.length });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 2. Deploy disaster relief team to an incident
+  app.post('/api/disaster/deploy', async (req: Request, res: Response) => {
+    try {
+      const { teamId, incidentId } = req.body;
+      if (!teamId || !incidentId) {
+        return res.status(400).json({ error: 'teamId and incidentId are required' });
+      }
+
+      disasterService.assignDisasterTeam(teamId, incidentId);
+      return res.json({ message: `Disaster team ${teamId} assigned to incident ${incidentId}` });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 3. Get all emergency shelters
+  app.get('/api/disaster/shelters', (_req: Request, res: Response) => {
+    try {
+      const shelters = disasterService.getAllShelters();
+      return res.json({ shelters, count: shelters.length });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 4. Allocate evacuee slots in shelter
+  app.post('/api/disaster/shelters/:id/allocate', (req: Request, res: Response) => {
+    try {
+      const { id } = req.params;
+      const { incidentId, evacueeCount } = req.body;
+      const count = Number(evacueeCount) || 50;
+
+      const success = disasterService.allocateShelterCapacity(id, incidentId || 'manual-alloc', count);
+      if (!success) {
+        return res.status(404).json({ error: `Shelter ${id} not found` });
+      }
+
+      return res.json({ message: `Allocated ${count} evacuee slots in shelter ${id}` });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 5. Get active evacuation perimeter zones
+  app.get('/api/disaster/evacuation-zones', (_req: Request, res: Response) => {
+    try {
+      const zones = disasterService.getActiveEvacuationZones();
+      return res.json({ zones, count: zones.length });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 6. Create evacuation zone
+  app.post('/api/disaster/evacuation-zones', (req: Request, res: Response) => {
+    try {
+      const {
+        incidentId,
+        name,
+        radiusMeters,
+        centerLatitude,
+        centerLongitude,
+        riskLevel,
+        designatedShelterId,
+        safeRouteDescription,
+      } = req.body;
+
+      if (!name || !radiusMeters || !centerLatitude || !centerLongitude) {
+        return res.status(400).json({ error: 'name, radiusMeters, centerLatitude, centerLongitude are required' });
+      }
+
+      const zone = {
+        id: `evac-zone-${Date.now()}`,
+        incidentId: incidentId || 'inc-manual',
+        name,
+        radiusMeters: Number(radiusMeters),
+        centerLocation: {
+          latitude: Number(centerLatitude),
+          longitude: Number(centerLongitude),
+        },
+        riskLevel: riskLevel || 'HIGH',
+        designatedShelterId,
+        safeRouteDescription,
+        status: 'ACTIVE' as const,
+        createdAt: new Date().toISOString(),
+      };
+
+      disasterService.createEvacuationZone(zone);
+      return res.status(201).json({ message: 'Evacuation zone established', zone });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 7. Resolve resource conflict between two competing incidents
+  app.post('/api/disaster/resolve-conflict', async (req: Request, res: Response) => {
+    try {
+      const { incidentAId, incidentBId, resourceKind, resourceId } = req.body;
+      if (!incidentAId || !incidentBId || !resourceKind || !resourceId) {
+        return res.status(400).json({
+          error: 'incidentAId, incidentBId, resourceKind, and resourceId are required',
+        });
+      }
+
+      const incA = incidentService.getIncidentById(incidentAId);
+      const incB = incidentService.getIncidentById(incidentBId);
+
+      if (!incA || !incB) {
+        return res.status(404).json({ error: 'One or both incidents could not be found' });
+      }
+
+      const record = await disasterService.resolveConflict(incA, incB, resourceKind, resourceId);
+      return res.json({ message: 'Conflict resolved successfully', resolution: record });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 8. Get explainability agent activity logs
+  app.get('/api/logs/agent-activity', (req: Request, res: Response) => {
+    try {
+      const { agentRole, incidentId, conflictResolved, limit } = req.query;
+      const logs = disasterService.getAgentActivityLogs({
+        agentRole: agentRole as string,
+        incidentId: incidentId as string,
+        conflictResolved: conflictResolved ? conflictResolved === 'true' : undefined,
+        limit: limit ? Number(limit) : 50,
+      });
+
+      return res.json({ logs, count: logs.length });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }

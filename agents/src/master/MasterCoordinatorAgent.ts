@@ -11,6 +11,9 @@ import {
   ResourceRequestPayload,
   Incident,
   AgentRole,
+  ResourceKind,
+  ConflictResolutionRecord,
+  AgentLog,
   calculateHaversineDistanceKm,
   isCoordinateWithinRadius,
   SYSTEM_CONSTANTS,
@@ -30,9 +33,26 @@ export class MasterCoordinatorAgent extends BaseAgent {
   private activeIncidents: Map<string, Incident> = new Map();
   // IP / Device submission timestamps for rate-limiting
   private reporterSubmissionHistory: Map<string, number[]> = new Map();
+  // Database delegate for explainability decision logging
+  private dbLogDecision?: (log: AgentLog) => void;
 
-  constructor(publisher: AgentBusPublisher, subscriber: AgentBusSubscriber) {
+  constructor(
+    publisher: AgentBusPublisher,
+    subscriber: AgentBusSubscriber,
+    delegates?: {
+      logDecision?: (log: AgentLog) => void;
+    }
+  ) {
     super('MASTER', publisher, subscriber);
+    if (delegates) {
+      this.dbLogDecision = delegates.logDecision;
+    }
+  }
+
+  public setDatabaseDelegates(delegates: {
+    logDecision?: (log: AgentLog) => void;
+  }): void {
+    this.dbLogDecision = delegates.logDecision;
   }
 
   protected registerEventSubscriptions(): void {
@@ -386,11 +406,130 @@ export class MasterCoordinatorAgent extends BaseAgent {
     console.log(`[Master Agent] Allocation confirmed by Agent:${envelope.sender} for incident ${envelope.correlationId}`);
   }
 
-  private handleResourceUnavailable(envelope: MessageEnvelope<any>): void {
+  private async handleResourceUnavailable(envelope: MessageEnvelope<any>): Promise<void> {
     console.warn(`[Master Agent] Resource unavailable reported by Agent:${envelope.sender} for incident ${envelope.correlationId}. Triggering auto-escalation.`);
+
+    // Automatically trigger mutual aid / disaster escalation
+    await this.emitEvent(
+      AgentEventType.ESCALATION,
+      'DISASTER',
+      envelope.correlationId,
+      5,
+      {
+        incidentId: envelope.correlationId,
+        initiatingAgent: envelope.sender,
+        targetAgent: 'DISASTER',
+        severity: 5,
+        reason: 'RESOURCE_EXHAUSTION',
+        deficitDescription: `Municipal resources exhausted for agent ${envelope.sender}. Escalating to Regional Disaster Command.`,
+        recommendedAction: 'Mobilize NDRF/SDRF emergency battalions and secondary reserve fleets.',
+      }
+    );
+
+    if (this.dbLogDecision) {
+      this.dbLogDecision({
+        id: `log-master-esc-${Date.now()}`,
+        incidentId: envelope.correlationId,
+        agentRole: 'MASTER',
+        eventType: AgentEventType.ESCALATION,
+        severityLevel: 5,
+        summary: `Automatic Escalation Triggered for ${envelope.sender} Resource Exhaustion`,
+        decisionReason: `Municipal units of type ${envelope.sender} depleted. Transferred operational priority to Regional Disaster Management.`,
+        executionDurationMs: 0,
+        conflictResolved: false,
+        timestamp: new Date().toISOString(),
+      });
+    }
   }
 
-  private handleEscalation(envelope: MessageEnvelope<any>): void {
-    console.error(`[Master Agent] Escalation alert received from Agent:${envelope.sender} for incident ${envelope.correlationId}.`);
+  private async handleEscalation(envelope: MessageEnvelope<any>): Promise<void> {
+    console.error(`[Master Agent] Escalation alert received from Agent:${envelope.sender} for incident ${envelope.correlationId}. Activating disaster mutual aid protocol.`);
+
+    const active = this.activeIncidents.get(envelope.correlationId);
+    if (active) {
+      active.severity = 5;
+      if (!active.activatedAgents.includes('DISASTER')) {
+        active.activatedAgents.push('DISASTER');
+      }
+    }
+  }
+
+  /**
+   * Master Agent Conflict Resolution: Evaluates two incidents competing for a single scarce resource.
+   */
+  public async resolveResourceConflict(
+    incidentA: Incident,
+    incidentB: Incident,
+    resourceKind: ResourceKind,
+    resourceId: string
+  ): Promise<ConflictResolutionRecord> {
+    const isMassCasualtyA = incidentA.severity === 5 || ['BUILDING_COLLAPSE', 'NATURAL_DISASTER', 'FLOOD', 'EARTHQUAKE'].includes(incidentA.type);
+    const isMassCasualtyB = incidentB.severity === 5 || ['BUILDING_COLLAPSE', 'NATURAL_DISASTER', 'FLOOD', 'EARTHQUAKE'].includes(incidentB.type);
+
+    const scoreA = incidentA.severity * 20 + incidentA.confidenceScore * 0.5 + (isMassCasualtyA ? 30 : 0);
+    const scoreB = incidentB.severity * 20 + incidentB.confidenceScore * 0.5 + (isMassCasualtyB ? 30 : 0);
+
+    const winner = scoreA >= scoreB ? incidentA : incidentB;
+    const loser = scoreA >= scoreB ? incidentB : incidentA;
+    const winnerScore = Math.max(scoreA, scoreB);
+    const loserScore = Math.min(scoreA, scoreB);
+
+    const resolutionReason = `Conflict priority algorithm awarded ${resourceKind} (${resourceId}) to Incident ${winner.trackingNumber} [Score: ${winnerScore.toFixed(1)}] over ${loser.trackingNumber} [Score: ${loserScore.toFixed(1)}]. Criteria: Severity rating (${winner.severity} vs ${loser.severity}), confidence score, and catastrophic disaster hazard classification.`;
+
+    const fallbackAction = `Dispatched secondary unit / requested regional mutual aid for Incident ${loser.trackingNumber}.`;
+
+    const record: ConflictResolutionRecord = {
+      id: `conflict-${Date.now()}`,
+      resourceKind,
+      resourceId,
+      competingIncidents: [
+        {
+          incidentId: incidentA.id,
+          trackingNumber: incidentA.trackingNumber,
+          severity: incidentA.severity,
+          confidenceScore: incidentA.confidenceScore,
+          isMassCasualty: isMassCasualtyA,
+          priorityScore: scoreA,
+        },
+        {
+          incidentId: incidentB.id,
+          trackingNumber: incidentB.trackingNumber,
+          severity: incidentB.severity,
+          confidenceScore: incidentB.confidenceScore,
+          isMassCasualty: isMassCasualtyB,
+          priorityScore: scoreB,
+        },
+      ],
+      winningIncidentId: winner.id,
+      resolutionReason,
+      fallbackAction,
+      resolvedAt: new Date().toISOString(),
+    };
+
+    await this.emitEvent(
+      AgentEventType.CONFLICT_DETECTED,
+      'BROADCAST',
+      winner.id,
+      5,
+      record
+    );
+
+    if (this.dbLogDecision) {
+      this.dbLogDecision({
+        id: `log-conflict-${Date.now()}`,
+        incidentId: winner.id,
+        agentRole: 'MASTER',
+        eventType: AgentEventType.CONFLICT_DETECTED,
+        severityLevel: winner.severity,
+        summary: `Conflict Resolved: ${resourceKind} awarded to ${winner.trackingNumber}`,
+        decisionReason: resolutionReason,
+        conflictResolved: true,
+        conflictResolutionDetails: resolutionReason,
+        executionDurationMs: 0,
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    return record;
   }
 }

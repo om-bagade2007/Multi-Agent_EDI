@@ -221,6 +221,40 @@ CREATE TABLE IF NOT EXISTS disaster_teams (
 );
 CREATE INDEX IF NOT EXISTS idx_disaster_teams_geom ON disaster_teams USING GIST(geom);
 
+-- 11B. SHELTERS TABLE
+CREATE TABLE IF NOT EXISTS shelters (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name VARCHAR(250) NOT NULL,
+    code VARCHAR(50) UNIQUE NOT NULL,
+    address TEXT NOT NULL,
+    latitude DECIMAL(10, 7) NOT NULL,
+    longitude DECIMAL(10, 7) NOT NULL,
+    geom GEOMETRY(Point, 4326),
+    capacity INT NOT NULL DEFAULT 500,
+    current_occupancy INT NOT NULL DEFAULT 0,
+    available_capacity INT NOT NULL DEFAULT 500,
+    facilities JSONB DEFAULT '[]'::jsonb,
+    contact_phone VARCHAR(30) NOT NULL,
+    is_active BOOLEAN DEFAULT TRUE,
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_shelters_geom ON shelters USING GIST(geom);
+
+-- 11C. EVACUATION ZONES TABLE
+CREATE TABLE IF NOT EXISTS evacuation_zones (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    incident_id UUID REFERENCES incidents(id) ON DELETE CASCADE,
+    name VARCHAR(250) NOT NULL,
+    radius_meters DECIMAL(8, 2) NOT NULL,
+    center_latitude DECIMAL(10, 7) NOT NULL,
+    center_longitude DECIMAL(10, 7) NOT NULL,
+    risk_level VARCHAR(30) NOT NULL DEFAULT 'HIGH',
+    designated_shelter_id UUID REFERENCES shelters(id) ON DELETE SET NULL,
+    safe_route_description TEXT,
+    status VARCHAR(30) NOT NULL DEFAULT 'ACTIVE',
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
 -- 12. ALLOCATIONS TABLE
 CREATE TABLE IF NOT EXISTS allocations (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

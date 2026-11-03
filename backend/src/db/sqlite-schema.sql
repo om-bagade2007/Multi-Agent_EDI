@@ -181,6 +181,36 @@ CREATE TABLE IF NOT EXISTS disaster_teams (
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS shelters (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    code TEXT UNIQUE NOT NULL,
+    address TEXT NOT NULL,
+    latitude REAL NOT NULL,
+    longitude REAL NOT NULL,
+    capacity INTEGER NOT NULL DEFAULT 500,
+    current_occupancy INTEGER NOT NULL DEFAULT 0,
+    available_capacity INTEGER NOT NULL DEFAULT 500,
+    facilities TEXT NOT NULL DEFAULT '[]',
+    contact_phone TEXT NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS evacuation_zones (
+    id TEXT PRIMARY KEY,
+    incident_id TEXT REFERENCES incidents(id),
+    name TEXT NOT NULL,
+    radius_meters REAL NOT NULL,
+    center_latitude REAL NOT NULL,
+    center_longitude REAL NOT NULL,
+    risk_level TEXT NOT NULL DEFAULT 'HIGH',
+    designated_shelter_id TEXT REFERENCES shelters(id),
+    safe_route_description TEXT,
+    status TEXT NOT NULL DEFAULT 'ACTIVE',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS allocations (
     id TEXT PRIMARY KEY,
     incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,

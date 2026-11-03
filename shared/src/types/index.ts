@@ -238,6 +238,53 @@ export interface DisasterTeam {
   updatedAt: string;
 }
 
+export interface Shelter {
+  id: string;
+  name: string;
+  code: string;
+  address: string;
+  location: GeoLocation;
+  capacity: number;
+  currentOccupancy: number;
+  availableCapacity: number;
+  facilities: string[];
+  contactPhone: string;
+  isActive: boolean;
+  updatedAt: string;
+}
+
+export interface EvacuationZone {
+  id: string;
+  incidentId: string;
+  name: string;
+  radiusMeters: number;
+  centerLocation: GeoLocation;
+  riskLevel: 'CRITICAL' | 'HIGH' | 'MODERATE';
+  designatedShelterId?: string;
+  designatedShelterName?: string;
+  safeRouteDescription?: string;
+  status: 'ACTIVE' | 'STANDBY' | 'ALL_CLEAR';
+  createdAt: string;
+}
+
+export interface ConflictResolutionRecord {
+  id: string;
+  resourceKind: ResourceKind;
+  resourceId: string;
+  competingIncidents: {
+    incidentId: string;
+    trackingNumber: string;
+    severity: SeverityRating;
+    confidenceScore: number;
+    isMassCasualty: boolean;
+    priorityScore: number;
+  }[];
+  winningIncidentId: string;
+  resolutionReason: string;
+  fallbackAction: string;
+  resolvedAt: string;
+}
+
 export type ResourceKind = 'AMBULANCE' | 'POLICE_UNIT' | 'FIRE_TRUCK' | 'DISASTER_TEAM' | 'HOSPITAL_BED';
 
 export type AllocationStatus =

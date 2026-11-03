@@ -404,6 +404,69 @@
       "status": "AVAILABLE"
     }
   ],
+  "shelters": [
+    {
+      "id": "shelter-001",
+      "code": "SHELTER-BALEWADI",
+      "name": "Balewadi High-Capacity Sports Complex Shelter",
+      "address": "National Sports Complex, Balewadi, Western Corridor, Aegis Metropolis",
+      "location": {
+        "latitude": 18.5772,
+        "longitude": 73.7663
+      },
+      "capacity": 1500,
+      "currentOccupancy": 0,
+      "facilities": [
+        "Medical Triage Station",
+        "Mobile Emergency Power",
+        "Potable Water Filtration",
+        "Sanitation Blocks",
+        "Emergency Kitchen"
+      ],
+      "contactPhone": "+91-20-27390111",
+      "isActive": true
+    },
+    {
+      "id": "shelter-002",
+      "code": "SHELTER-NEHRU",
+      "name": "Nehru Central Relief Arena",
+      "address": "Nehru Memorial Grounds, Swargate, Central Core, Aegis Metropolis",
+      "location": {
+        "latitude": 18.5034,
+        "longitude": 73.8567
+      },
+      "capacity": 1200,
+      "currentOccupancy": 0,
+      "facilities": [
+        "General First Aid",
+        "Blankets & Emergency Cots",
+        "High-Volume Kitchen",
+        "Satellite Comms"
+      ],
+      "contactPhone": "+91-20-24440222",
+      "isActive": true
+    },
+    {
+      "id": "shelter-003",
+      "code": "SHELTER-KOREGAON",
+      "name": "Koregaon East Municipal Community Shelter",
+      "address": "Lane 7 Community Center, Koregaon Park, Eastern Zone, Aegis Metropolis",
+      "location": {
+        "latitude": 18.5362,
+        "longitude": 73.8940
+      },
+      "capacity": 800,
+      "currentOccupancy": 0,
+      "facilities": [
+        "Decontamination Tent",
+        "Pediatric Care",
+        "Drinking Water Supply",
+        "Solar Battery Backup"
+      ],
+      "contactPhone": "+91-20-26120333",
+      "isActive": true
+    }
+  ],
   "initialFleets": {
     "ambulances": [
       {

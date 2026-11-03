@@ -165,6 +165,31 @@ export async function seedDatabase() {
     );
   }
 
+  // 8B. Insert Emergency Shelters
+  if (seedData.shelters && seedData.shelters.length > 0) {
+    console.log(`[SEED] Seeding ${seedData.shelters.length} emergency shelters...`);
+    for (const sh of seedData.shelters) {
+      db.run(
+        `INSERT OR REPLACE INTO shelters (id, name, code, address, latitude, longitude, capacity, current_occupancy, available_capacity, facilities, contact_phone, is_active)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          sh.id,
+          sh.name,
+          sh.code,
+          sh.address,
+          sh.location.latitude,
+          sh.location.longitude,
+          sh.capacity,
+          sh.currentOccupancy || 0,
+          sh.capacity - (sh.currentOccupancy || 0),
+          JSON.stringify(sh.facilities || []),
+          sh.contactPhone,
+          sh.isActive ? 1 : 0,
+        ]
+      );
+    }
+  }
+
   // 9. Insert Initial Fleets
   console.log(`[SEED] Seeding fleet: ${seedData.initialFleets.ambulances.length} ambulances, ${seedData.initialFleets.policeUnits.length} police units, ${seedData.initialFleets.fireTrucks.length} fire trucks...`);
   for (const amb of seedData.initialFleets.ambulances) {

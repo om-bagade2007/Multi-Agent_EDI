@@ -10,6 +10,8 @@ import {
 } from '@emergency/shared';
 import { MasterCoordinatorAgent } from '../../../agents/src/master/MasterCoordinatorAgent.js';
 
+import { disasterService } from './disasterService.js';
+
 export class IncidentService {
   private masterAgent: MasterCoordinatorAgent;
 
@@ -18,6 +20,11 @@ export class IncidentService {
       async (envelope) => eventBus.publish(envelope),
       (eventType, handler) => eventBus.subscribe(eventType, handler)
     );
+
+    this.masterAgent.setDatabaseDelegates({
+      logDecision: (log) => disasterService.recordAgentLog(log),
+    });
+
     this.masterAgent.start().catch((err) => {
       console.error('[IncidentService] Failed to start Master Coordinator Agent:', err);
     });
