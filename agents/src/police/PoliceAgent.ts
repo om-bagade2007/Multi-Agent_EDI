@@ -8,42 +8,286 @@ import {
   MessageEnvelope,
   ResourceRequestPayload,
   ResourceAllocatedPayload,
+  ResourceUnavailablePayload,
+  calculateHaversineDistanceKm,
   estimateTravelTimeMinutes,
   generateSimulatedRouteWaypoints,
+  PoliceUnit,
+  PoliceUnitType,
+  RouteWaypoint,
 } from '@emergency/shared';
 
+export interface PoliceDispatchRequirement {
+  count: number;
+  requiredTypes: PoliceUnitType[];
+  tacticalNotes: string;
+}
+
+export interface SelectedPoliceUnitMatch {
+  unit: PoliceUnit;
+  distanceKm: number;
+  etaMinutes: number;
+  routeWaypoints: RouteWaypoint[];
+}
+
 export class PoliceAgent extends BaseAgent {
-  constructor(publisher: AgentBusPublisher, subscriber: AgentBusSubscriber) {
+  private dbQueryPoliceUnits?: () => PoliceUnit[];
+  private dbAssignPoliceUnit?: (unitId: string, incidentId: string) => boolean;
+
+  constructor(
+    publisher: AgentBusPublisher,
+    subscriber: AgentBusSubscriber,
+    delegates?: {
+      queryPoliceUnits?: () => PoliceUnit[];
+      assignPoliceUnit?: (unitId: string, incidentId: string) => boolean;
+    }
+  ) {
     super('POLICE', publisher, subscriber);
+    if (delegates) {
+      this.dbQueryPoliceUnits = delegates.queryPoliceUnits;
+      this.dbAssignPoliceUnit = delegates.assignPoliceUnit;
+    }
+  }
+
+  public setDatabaseDelegates(delegates: {
+    queryPoliceUnits: () => PoliceUnit[];
+    assignPoliceUnit: (unitId: string, incidentId: string) => boolean;
+  }) {
+    this.dbQueryPoliceUnits = delegates.queryPoliceUnits;
+    this.dbAssignPoliceUnit = delegates.assignPoliceUnit;
   }
 
   protected registerEventSubscriptions(): void {
-    this.subscribeToBus(AgentEventType.RESOURCE_REQUEST, (envelope: MessageEnvelope<ResourceRequestPayload>) => {
+    this.subscribeToBus(AgentEventType.RESOURCE_REQUEST, async (envelope: MessageEnvelope<ResourceRequestPayload>) => {
       if (envelope.payload.targetAgent === 'POLICE') {
-        this.handleResourceRequest(envelope);
+        await this.handleResourceRequest(envelope);
       }
     });
   }
 
-  private async handleResourceRequest(envelope: MessageEnvelope<ResourceRequestPayload>): Promise<void> {
-    const { incidentId, location, severity } = envelope.payload;
-    console.log(`[Police Agent] Received request for Incident ${incidentId}, Severity: ${severity}`);
+  /**
+   * Determine exact force requirements based on Severity (1 to 5) and Incident Type
+   */
+  public determineDispatchRequirements(severity: number, incidentType: string): PoliceDispatchRequirement {
+    switch (severity) {
+      case 1:
+        return {
+          count: 1,
+          requiredTypes: ['PATROL'],
+          tacticalNotes: 'Tier 1 Minor: Single patrol unit assigned for verification and scene monitoring.',
+        };
 
-    // Severity rules:
-    // 1-2: 1 unit (Patrol)
-    // 3: 2 units (Patrol + Rapid Response)
-    // 4: 3 units + Supervisor
-    // 5: Max units + Traffic Control
-    const unitsToDispatch = severity >= 4 ? 3 : severity === 3 ? 2 : 1;
-    const simulatedDistKm = 2.8;
-    const estMinutes = estimateTravelTimeMinutes(simulatedDistKm, 'POLICE_UNIT');
-    const routeCoords = generateSimulatedRouteWaypoints(
-      location.latitude - 0.02,
-      location.longitude + 0.015,
+      case 2:
+        return {
+          count: 1,
+          requiredTypes: ['PATROL'],
+          tacticalNotes: 'Tier 2 Moderate: Standard patrol unit assigned for on-scene investigation.',
+        };
+
+      case 3:
+        return {
+          count: 2,
+          requiredTypes: incidentType === 'TRAFFIC_ACCIDENT' ? ['PATROL', 'TRAFFIC'] : ['PATROL', 'RAPID_RESPONSE'],
+          tacticalNotes: 'Tier 3 Urgent: Dual unit dispatch (Patrol + Rapid Response/Traffic).',
+        };
+
+      case 4:
+        return {
+          count: 3,
+          requiredTypes: ['PATROL', 'RAPID_RESPONSE', 'SUPERVISOR'],
+          tacticalNotes: 'Tier 4 Severe: 3 units dispatched with on-scene Field Supervisor command.',
+        };
+
+      case 5:
+      default:
+        return {
+          count: 4,
+          requiredTypes: ['RAPID_RESPONSE', 'SUPERVISOR', 'TRAFFIC', 'PATROL'],
+          tacticalNotes: 'Tier 5 Critical/Catastrophic: Maximum force protocol (Rapid Response, Command Supervisor, Traffic Perimeter, Patrol).',
+        };
+    }
+  }
+
+  /**
+   * Selects the closest available police units matching tactical requirements
+   */
+  public selectNearestUnits(
+    units: PoliceUnit[],
+    incidentLat: number,
+    incidentLng: number,
+    requirements: PoliceDispatchRequirement
+  ): SelectedPoliceUnitMatch[] {
+    const available = units.filter((u) => u.status === 'AVAILABLE');
+    if (available.length === 0) return [];
+
+    const selected: SelectedPoliceUnitMatch[] = [];
+    const usedUnitIds = new Set<string>();
+
+    for (const targetType of requirements.requiredTypes) {
+      let bestUnit: PoliceUnit | null = null;
+      let shortestDist = Infinity;
+
+      // 1. Try to find unit of exact requested type
+      for (const u of available) {
+        if (usedUnitIds.has(u.id)) continue;
+
+        if (u.type === targetType) {
+          const dist = calculateHaversineDistanceKm(
+            u.location.latitude,
+            u.location.longitude,
+            incidentLat,
+            incidentLng
+          );
+          if (dist < shortestDist) {
+            shortestDist = dist;
+            bestUnit = u;
+          }
+        }
+      }
+
+      // 2. Fallback to any closest available unit if exact type is unavailable
+      if (!bestUnit) {
+        for (const u of available) {
+          if (usedUnitIds.has(u.id)) continue;
+
+          const dist = calculateHaversineDistanceKm(
+            u.location.latitude,
+            u.location.longitude,
+            incidentLat,
+            incidentLng
+          );
+          if (dist < shortestDist) {
+            shortestDist = dist;
+            bestUnit = u;
+          }
+        }
+      }
+
+      if (bestUnit) {
+        usedUnitIds.add(bestUnit.id);
+        const etaMinutes = estimateTravelTimeMinutes(shortestDist, 'POLICE_UNIT');
+        const waypoints = generateSimulatedRouteWaypoints(
+          bestUnit.location.latitude,
+          bestUnit.location.longitude,
+          incidentLat,
+          incidentLng,
+          6
+        );
+
+        selected.push({
+          unit: bestUnit,
+          distanceKm: shortestDist,
+          etaMinutes,
+          routeWaypoints: waypoints,
+        });
+      }
+    }
+
+    return selected;
+  }
+
+  /**
+   * Main Handler for Police Resource Requests
+   */
+  public async handleResourceRequest(envelope: MessageEnvelope<ResourceRequestPayload>): Promise<void> {
+    const { incidentId, incidentType, severity, location } = envelope.payload;
+    console.log(`[Police Agent] Evaluating dispatch for Incident ${incidentId} (${incidentType}, Severity: ${severity})...`);
+
+    // Retrieve active fleet via delegate or fallback
+    let allUnits = this.dbQueryPoliceUnits ? this.dbQueryPoliceUnits() : [];
+
+    // Standalone fallback if database delegate not wired
+    if (allUnits.length === 0) {
+      allUnits = [
+        {
+          id: 'pol-u-001',
+          callSign: 'PATROL-11',
+          stationId: 'pol-001',
+          vehicleNumber: 'MH-12-PL-0111',
+          type: 'RAPID_RESPONSE',
+          status: 'AVAILABLE',
+          location: { latitude: 18.5196, longitude: 73.8791 },
+          officers: ['Officer Deshmukh', 'Officer Patil'],
+          updatedAt: new Date().toISOString(),
+        },
+        {
+          id: 'pol-u-002',
+          callSign: 'PATROL-12',
+          stationId: 'pol-001',
+          vehicleNumber: 'MH-12-PL-0112',
+          type: 'PATROL',
+          status: 'AVAILABLE',
+          location: { latitude: 18.525, longitude: 73.865 },
+          officers: ['Officer Kadam'],
+          updatedAt: new Date().toISOString(),
+        },
+        {
+          id: 'pol-u-005',
+          callSign: 'PATROL-41',
+          stationId: 'pol-004',
+          vehicleNumber: 'MH-12-PL-0441',
+          type: 'SUPERVISOR',
+          status: 'AVAILABLE',
+          location: { latitude: 18.4989, longitude: 73.8587 },
+          officers: ['Lt. Shinde'],
+          updatedAt: new Date().toISOString(),
+        },
+        {
+          id: 'pol-u-004',
+          callSign: 'PATROL-31',
+          stationId: 'pol-003',
+          vehicleNumber: 'MH-12-PL-0331',
+          type: 'TRAFFIC',
+          status: 'AVAILABLE',
+          location: { latitude: 18.5034, longitude: 73.8115 },
+          officers: ['Officer Gaikwad'],
+          updatedAt: new Date().toISOString(),
+        },
+      ];
+    }
+
+    const requirements = this.determineDispatchRequirements(severity, incidentType);
+    const selectedMatches = this.selectNearestUnits(
+      allUnits,
       location.latitude,
       location.longitude,
-      6
+      requirements
     );
+
+    if (selectedMatches.length === 0) {
+      console.warn(`[Police Agent] NO POLICE UNITS AVAILABLE for Incident ${incidentId}!`);
+      const unavailablePayload: ResourceUnavailablePayload = {
+        incidentId,
+        agentRole: 'POLICE',
+        requestedResourceKind: 'POLICE_UNIT',
+        requestedCount: requirements.count,
+        availableCount: 0,
+        reason: 'All regional police units engaged on active priority incidents',
+        suggestedEscalation: true,
+      };
+
+      await this.emitEvent(
+        AgentEventType.RESOURCE_UNAVAILABLE,
+        'MASTER',
+        incidentId,
+        severity,
+        unavailablePayload
+      );
+      return;
+    }
+
+    // Lead unit represents the primary CAD unit
+    const leadMatch = selectedMatches[0];
+    const dispatchedCallSigns = selectedMatches.map((m) => `${m.unit.callSign} (${m.unit.type})`).join(', ');
+
+    // Mark units assigned in DB
+    for (const m of selectedMatches) {
+      if (this.dbAssignPoliceUnit) {
+        this.dbAssignPoliceUnit(m.unit.id, incidentId);
+      }
+    }
+
+    this.allocatedResourcesCount += selectedMatches.length;
 
     const allocationPayload: ResourceAllocatedPayload = {
       incidentId,
@@ -52,30 +296,28 @@ export class PoliceAgent extends BaseAgent {
         id: `alloc-pol-${Date.now()}`,
         incidentId,
         resourceKind: 'POLICE_UNIT',
-        resourceId: 'pol-u-001',
+        resourceId: leadMatch.unit.id,
         agentRole: 'POLICE',
         status: 'DISPATCHED',
         dispatchedAt: new Date().toISOString(),
-        distanceKm: simulatedDistKm,
-        estimatedArrivalDurationMinutes: estMinutes,
-        routeGeometry: routeCoords,
-        notes: `Dispatched ${unitsToDispatch} police unit(s) based on Severity Level ${severity}`,
+        distanceKm: leadMatch.distanceKm,
+        estimatedArrivalDurationMinutes: leadMatch.etaMinutes,
+        routeGeometry: leadMatch.routeWaypoints,
+        notes: `${requirements.tacticalNotes} Dispatched units: ${dispatchedCallSigns}.`,
         updatedAt: new Date().toISOString(),
       },
       resourceDetails: {
-        callSign: 'PATROL-11',
-        vehicleNumber: 'MH-12-PL-0111',
-        type: 'RAPID_RESPONSE',
+        callSign: leadMatch.unit.callSign,
+        vehicleNumber: leadMatch.unit.vehicleNumber,
+        type: leadMatch.unit.type,
         originLocation: {
-          latitude: location.latitude - 0.02,
-          longitude: location.longitude + 0.015,
+          latitude: leadMatch.unit.location.latitude,
+          longitude: leadMatch.unit.location.longitude,
         },
-        estimatedArrivalMinutes: estMinutes,
-        routeCoordinates: routeCoords,
+        estimatedArrivalMinutes: leadMatch.etaMinutes,
+        routeCoordinates: leadMatch.routeWaypoints,
       },
     };
-
-    this.allocatedResourcesCount += unitsToDispatch;
 
     await this.emitEvent(
       AgentEventType.RESOURCE_ALLOCATED,
@@ -85,7 +327,8 @@ export class PoliceAgent extends BaseAgent {
       allocationPayload
     );
 
-    console.log(`[Police Agent] Dispatched PATROL-11 (${unitsToDispatch} units assigned) to Incident ${incidentId} (ETA: ${estMinutes} min)`);
+    console.log(
+      `[Police Agent] Successfully dispatched ${selectedMatches.length} unit(s) [${dispatchedCallSigns}] to Incident ${incidentId} (Lead ETA: ${leadMatch.etaMinutes} min)`
+    );
   }
 }
-

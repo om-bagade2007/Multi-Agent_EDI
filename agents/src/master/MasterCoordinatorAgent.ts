@@ -330,7 +330,10 @@ export class MasterCoordinatorAgent extends BaseAgent {
   private classifyAndSelectAgents(incident: Incident): AgentRole[] {
     const agents: Set<AgentRole> = new Set();
 
-    if (['MEDICAL_EMERGENCY', 'CARDIAC_ARREST', 'TRAFFIC_ACCIDENT', 'EXPLOSION', 'BUILDING_COLLAPSE'].includes(incident.type)) {
+    if (
+      ['MEDICAL_EMERGENCY', 'CARDIAC_ARREST', 'TRAFFIC_ACCIDENT', 'EXPLOSION', 'BUILDING_COLLAPSE'].includes(incident.type) ||
+      (incident.severity >= 4 && ['FIRE_STRUCTURE', 'FIRE_WILDFIRE', 'HAZMAT_SPILL'].includes(incident.type))
+    ) {
       agents.add('HOSPITAL');
     }
 

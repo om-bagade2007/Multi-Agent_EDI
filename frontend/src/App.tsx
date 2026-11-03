@@ -7,15 +7,17 @@ import {
   AlertOctagon,
   Hospital,
   Building2,
+  Shield,
 } from 'lucide-react';
 import { IncidentReportForm } from './components/IncidentReportForm.js';
 import { LiveIncidentFeed } from './components/LiveIncidentFeed.js';
 import { ReviewQueueModal } from './components/ReviewQueueModal.js';
 import { HospitalBedTracker } from './components/HospitalBedTracker.js';
 import { HospitalStaffPortal } from './components/HospitalStaffPortal.js';
+import { TacticalDispatchHUD } from './components/TacticalDispatchHUD.js';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'REPORT' | 'HOSPITALS' | 'STAFF' | 'FEED'>('REPORT');
+  const [activeTab, setActiveTab] = useState<'REPORT' | 'HOSPITALS' | 'STAFF' | 'TACTICAL' | 'FEED'>('REPORT');
   const [isReviewOpen, setIsReviewOpen] = useState(false);
   const [pendingReviewCount, setPendingReviewCount] = useState(0);
 
@@ -46,7 +48,7 @@ export default function App() {
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-black tracking-tight text-white">AEGIS EMERGENCY</h1>
               <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-400 border border-blue-500/30">
-                Phase 3: Hospital Agent & Bed Grid
+                Phase 4: Police & Fire Swarm Engine
               </span>
             </div>
             <p className="text-xs text-slate-400">Autonomous Multi-Agent Crisis Telemetry & Dispatch Grid</p>
@@ -126,6 +128,19 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => setActiveTab('TACTICAL')}
+            className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
+              activeTab === 'TACTICAL'
+                ? 'bg-amber-600/20 text-amber-400 border border-amber-500/30'
+                : 'text-slate-400 hover:text-white hover:bg-slate-900'
+            }`}
+          >
+            <Shield className="w-4 h-4" />
+            <span>Tactical Dispatch HUD (Police & Fire Swarm)</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('FEED')}
             className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
               activeTab === 'FEED'
@@ -162,6 +177,12 @@ export default function App() {
           </div>
         )}
 
+        {activeTab === 'TACTICAL' && (
+          <div className="grid grid-cols-1 gap-6">
+            <TacticalDispatchHUD />
+          </div>
+        )}
+
         {activeTab === 'FEED' && (
           <div className="grid grid-cols-1 gap-6">
             <LiveIncidentFeed />
@@ -178,7 +199,7 @@ export default function App() {
 
       {/* Footer */}
       <footer className="border-t border-slate-800 px-6 py-4 text-center text-xs text-slate-500">
-        Aegis Autonomous Multi-Agent Emergency System &bull; Phase 3: Hospital Agent, Bed Management & Shortest-Route Dispatch
+        Aegis Autonomous Multi-Agent Emergency System &bull; Phase 4: Police & Fire Parallel Swarm Dispatch
       </footer>
     </div>
   );

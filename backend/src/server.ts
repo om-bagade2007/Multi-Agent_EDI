@@ -7,6 +7,7 @@ import { socketService } from './services/socketService.js';
 import { eventBus } from './services/eventBus.js';
 import { incidentService } from './services/incidentService.js';
 import { hospitalService } from './services/hospitalService.js';
+import { dispatchService } from './services/dispatchService.js';
 import { AgentClusterManager } from '../../agents/src/index.js';
 
 export function createApp() {
@@ -371,6 +372,60 @@ export function createApp() {
       const { id } = req.params;
       const ambulances = hospitalService.getAmbulancesByHospital(id);
       return res.json({ ambulances, count: ambulances.length });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ==========================================
+  // PHASE 4: POLICE & FIRE DISPATCH AGENTS
+  // ==========================================
+
+  // 1. Get all police stations
+  app.get('/api/police/stations', (_req: Request, res: Response) => {
+    try {
+      const stations = dispatchService.getAllPoliceStations();
+      return res.json({ stations, count: stations.length });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 2. Get all police units
+  app.get('/api/police/units', (_req: Request, res: Response) => {
+    try {
+      const units = dispatchService.getAllPoliceUnits();
+      return res.json({ units, count: units.length });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 3. Get all fire stations
+  app.get('/api/fire/stations', (_req: Request, res: Response) => {
+    try {
+      const stations = dispatchService.getAllFireStations();
+      return res.json({ stations, count: stations.length });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 4. Get all fire trucks
+  app.get('/api/fire/trucks', (_req: Request, res: Response) => {
+    try {
+      const trucks = dispatchService.getAllFireTrucks();
+      return res.json({ trucks, count: trucks.length });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 5. Get active multi-agency dispatch missions
+  app.get('/api/dispatch/active-missions', (_req: Request, res: Response) => {
+    try {
+      const missions = dispatchService.getActiveMissions();
+      return res.json({ missions, count: missions.length });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }

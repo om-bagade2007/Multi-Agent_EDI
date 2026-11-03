@@ -8,47 +8,336 @@ import {
   MessageEnvelope,
   ResourceRequestPayload,
   ResourceAllocatedPayload,
+  ResourceUnavailablePayload,
+  calculateHaversineDistanceKm,
   estimateTravelTimeMinutes,
   generateSimulatedRouteWaypoints,
+  FireTruck,
+  FireTruckType,
+  RouteWaypoint,
 } from '@emergency/shared';
 
+export interface FireDispatchRequirement {
+  count: number;
+  requiredTypes: FireTruckType[];
+  minimumWaterCapacityLiters: number;
+  tacticalNotes: string;
+}
+
+export interface SelectedFireTruckMatch {
+  truck: FireTruck;
+  distanceKm: number;
+  etaMinutes: number;
+  routeWaypoints: RouteWaypoint[];
+}
+
 export class FireAgent extends BaseAgent {
-  constructor(publisher: AgentBusPublisher, subscriber: AgentBusSubscriber) {
+  private dbQueryFireTrucks?: () => FireTruck[];
+  private dbAssignFireTruck?: (truckId: string, incidentId: string) => boolean;
+
+  constructor(
+    publisher: AgentBusPublisher,
+    subscriber: AgentBusSubscriber,
+    delegates?: {
+      queryFireTrucks?: () => FireTruck[];
+      assignFireTruck?: (truckId: string, incidentId: string) => boolean;
+    }
+  ) {
     super('FIRE', publisher, subscriber);
+    if (delegates) {
+      this.dbQueryFireTrucks = delegates.queryFireTrucks;
+      this.dbAssignFireTruck = delegates.assignFireTruck;
+    }
+  }
+
+  public setDatabaseDelegates(delegates: {
+    queryFireTrucks: () => FireTruck[];
+    assignFireTruck: (truckId: string, incidentId: string) => boolean;
+  }) {
+    this.dbQueryFireTrucks = delegates.queryFireTrucks;
+    this.dbAssignFireTruck = delegates.assignFireTruck;
   }
 
   protected registerEventSubscriptions(): void {
-    this.subscribeToBus(AgentEventType.RESOURCE_REQUEST, (envelope: MessageEnvelope<ResourceRequestPayload>) => {
+    this.subscribeToBus(AgentEventType.RESOURCE_REQUEST, async (envelope: MessageEnvelope<ResourceRequestPayload>) => {
       if (envelope.payload.targetAgent === 'FIRE') {
-        this.handleResourceRequest(envelope);
+        await this.handleResourceRequest(envelope);
       }
     });
   }
 
-  private async handleResourceRequest(envelope: MessageEnvelope<ResourceRequestPayload>): Promise<void> {
-    const { incidentId, location, severity, incidentType } = envelope.payload;
-    console.log(`[Fire Agent] Received request for ${incidentType} at Incident ${incidentId}, Severity: ${severity}`);
+  /**
+   * Determine exact apparatus requirements based on Incident Type and Severity (1 to 5)
+   */
+  public determineApparatusRequirements(severity: number, incidentType: string): FireDispatchRequirement {
+    // 1. Toxic Chemical or Gas Leak incidents
+    if (incidentType === 'HAZMAT_SPILL' || incidentType === 'GAS_LEAK') {
+      return {
+        count: severity >= 4 ? 3 : severity >= 3 ? 2 : 1,
+        requiredTypes:
+          severity >= 4
+            ? ['HAZMAT', 'PUMPER', 'RESCUE_TENDER']
+            : severity >= 3
+            ? ['HAZMAT', 'PUMPER']
+            : ['HAZMAT'],
+        minimumWaterCapacityLiters: 2500,
+        tacticalNotes: 'Hazmat Containment Protocol: Dispatched specialized decontamination apparatus and chemical suppression foam.',
+      };
+    }
 
-    // Apparatus selection based on incident type:
-    // HAZMAT_SPILL / GAS_LEAK -> HAZMAT unit
-    // BUILDING_COLLAPSE / HIGH_RISE -> LADDER unit
-    // Others -> PUMPER / TENDER
-    const apparatusType =
-      incidentType === 'HAZMAT_SPILL' || incidentType === 'GAS_LEAK'
-        ? 'HAZMAT'
-        : incidentType === 'BUILDING_COLLAPSE'
-        ? 'LADDER'
-        : 'PUMPER';
+    // 2. Building Structural Collapse
+    if (incidentType === 'BUILDING_COLLAPSE') {
+      return {
+        count: severity >= 4 ? 3 : 2,
+        requiredTypes:
+          severity >= 4
+            ? ['LADDER', 'RESCUE_TENDER', 'PUMPER']
+            : ['LADDER', 'PUMPER'],
+        minimumWaterCapacityLiters: 2000,
+        tacticalNotes: 'Heavy Rescue & Structural Collapse: Deployed 42m aerial ladder and hydraulic search & rescue apparatus.',
+      };
+    }
 
-    const simulatedDistKm = 3.5;
-    const estMinutes = estimateTravelTimeMinutes(simulatedDistKm, 'FIRE_TRUCK');
-    const routeCoords = generateSimulatedRouteWaypoints(
-      location.latitude + 0.025,
-      location.longitude - 0.018,
+    // 3. Structure Fire / Explosion
+    if (incidentType === 'FIRE_STRUCTURE' || incidentType === 'EXPLOSION') {
+      if (severity >= 4) {
+        return {
+          count: 3,
+          requiredTypes: ['PUMPER', 'LADDER', 'WATER_TANKER'],
+          minimumWaterCapacityLiters: 6500,
+          tacticalNotes: 'Major 3-Alarm Fire: Heavy pumper, 42m aerial ladder, and bulk water tanker dispatched.',
+        };
+      } else if (severity === 3) {
+        return {
+          count: 2,
+          requiredTypes: ['PUMPER', 'LADDER'],
+          minimumWaterCapacityLiters: 4500,
+          tacticalNotes: '2-Alarm Fire: Pumper engine and aerial ladder apparatus dispatched.',
+        };
+      } else {
+        return {
+          count: 1,
+          requiredTypes: ['PUMPER'],
+          minimumWaterCapacityLiters: 3000,
+          tacticalNotes: 'Single Engine Response: Heavy pumper dispatched for localized fire control.',
+        };
+      }
+    }
+
+    // 4. Wildfire
+    if (incidentType === 'FIRE_WILDFIRE') {
+      return {
+        count: severity >= 4 ? 3 : 2,
+        requiredTypes: severity >= 4 ? ['PUMPER', 'WATER_TANKER', 'PUMPER'] : ['PUMPER', 'WATER_TANKER'],
+        minimumWaterCapacityLiters: 8000,
+        tacticalNotes: 'Wildfire Rapid Suppression: High-volume water tankers and wildland pumpers assigned.',
+      };
+    }
+
+    // 5. Default Response (e.g. Traffic accidents with trapped victims or vehicle fires)
+    return {
+      count: severity >= 4 ? 2 : 1,
+      requiredTypes: severity >= 4 ? ['RESCUE_TENDER', 'PUMPER'] : ['PUMPER'],
+      minimumWaterCapacityLiters: 3000,
+      tacticalNotes: 'Standard Fire & Rescue Response: Extrication equipment and engine standby assigned.',
+    };
+  }
+
+  /**
+   * Selects nearest available trucks matching apparatus types
+   */
+  public selectNearestTrucks(
+    trucks: FireTruck[],
+    incidentLat: number,
+    incidentLng: number,
+    requirements: FireDispatchRequirement
+  ): SelectedFireTruckMatch[] {
+    const available = trucks.filter((t) => t.status === 'AVAILABLE');
+    if (available.length === 0) return [];
+
+    const selected: SelectedFireTruckMatch[] = [];
+    const usedTruckIds = new Set<string>();
+
+    for (const targetType of requirements.requiredTypes) {
+      let bestTruck: FireTruck | null = null;
+      let shortestDist = Infinity;
+
+      // 1. Try to find truck of exact requested apparatus type
+      for (const t of available) {
+        if (usedTruckIds.has(t.id)) continue;
+
+        if (t.type === targetType) {
+          const dist = calculateHaversineDistanceKm(
+            t.location.latitude,
+            t.location.longitude,
+            incidentLat,
+            incidentLng
+          );
+          if (dist < shortestDist) {
+            shortestDist = dist;
+            bestTruck = t;
+          }
+        }
+      }
+
+      // 2. Fallback to any closest available truck if exact type is unavailable
+      if (!bestTruck) {
+        for (const t of available) {
+          if (usedTruckIds.has(t.id)) continue;
+
+          const dist = calculateHaversineDistanceKm(
+            t.location.latitude,
+            t.location.longitude,
+            incidentLat,
+            incidentLng
+          );
+          if (dist < shortestDist) {
+            shortestDist = dist;
+            bestTruck = t;
+          }
+        }
+      }
+
+      if (bestTruck) {
+        usedTruckIds.add(bestTruck.id);
+        const etaMinutes = estimateTravelTimeMinutes(shortestDist, 'FIRE_TRUCK');
+        const waypoints = generateSimulatedRouteWaypoints(
+          bestTruck.location.latitude,
+          bestTruck.location.longitude,
+          incidentLat,
+          incidentLng,
+          7
+        );
+
+        selected.push({
+          truck: bestTruck,
+          distanceKm: shortestDist,
+          etaMinutes,
+          routeWaypoints: waypoints,
+        });
+      }
+    }
+
+    return selected;
+  }
+
+  /**
+   * Main Handler for Fire Resource Requests
+   */
+  public async handleResourceRequest(envelope: MessageEnvelope<ResourceRequestPayload>): Promise<void> {
+    const { incidentId, incidentType, severity, location } = envelope.payload;
+    console.log(`[Fire Agent] Analyzing fire apparatus dispatch for ${incidentType} at Incident ${incidentId} (Severity: ${severity})...`);
+
+    // Retrieve active fire fleet via delegate or fallback
+    let allTrucks = this.dbQueryFireTrucks ? this.dbQueryFireTrucks() : [];
+
+    // Standalone fallback if database delegate not wired
+    if (allTrucks.length === 0) {
+      allTrucks = [
+        {
+          id: 'ft-001',
+          callSign: 'TENDER-01',
+          stationId: 'fire-001',
+          vehicleNumber: 'MH-12-FD-0011',
+          type: 'PUMPER',
+          waterCapacityLiters: 4500,
+          foamCapacityLiters: 600,
+          ladderHeightMeters: 0,
+          status: 'AVAILABLE',
+          location: { latitude: 18.5112, longitude: 73.8672 },
+          captainName: 'Capt. R. Kulkarni',
+          updatedAt: new Date().toISOString(),
+        },
+        {
+          id: 'ft-002',
+          callSign: 'LADDER-01',
+          stationId: 'fire-001',
+          vehicleNumber: 'MH-12-FD-0012',
+          type: 'LADDER',
+          waterCapacityLiters: 2000,
+          foamCapacityLiters: 300,
+          ladderHeightMeters: 42,
+          status: 'AVAILABLE',
+          location: { latitude: 18.5112, longitude: 73.8672 },
+          captainName: 'Capt. V. Rao',
+          updatedAt: new Date().toISOString(),
+        },
+        {
+          id: 'ft-003',
+          callSign: 'HAZMAT-01',
+          stationId: 'fire-002',
+          vehicleNumber: 'MH-12-FD-0021',
+          type: 'HAZMAT',
+          waterCapacityLiters: 2500,
+          foamCapacityLiters: 1200,
+          ladderHeightMeters: 0,
+          status: 'AVAILABLE',
+          location: { latitude: 18.5539, longitude: 73.8821 },
+          captainName: 'Capt. D. More',
+          updatedAt: new Date().toISOString(),
+        },
+        {
+          id: 'ft-004',
+          callSign: 'TENDER-03',
+          stationId: 'fire-003',
+          vehicleNumber: 'MH-12-FD-0031',
+          type: 'PUMPER',
+          waterCapacityLiters: 4000,
+          foamCapacityLiters: 500,
+          ladderHeightMeters: 0,
+          status: 'AVAILABLE',
+          location: { latitude: 18.5081, longitude: 73.8296 },
+          captainName: 'Capt. P. Joshi',
+          updatedAt: new Date().toISOString(),
+        },
+      ];
+    }
+
+    const requirements = this.determineApparatusRequirements(severity, incidentType);
+    const selectedMatches = this.selectNearestTrucks(
+      allTrucks,
       location.latitude,
       location.longitude,
-      7
+      requirements
     );
+
+    if (selectedMatches.length === 0) {
+      console.warn(`[Fire Agent] NO FIRE APPARATUS AVAILABLE for Incident ${incidentId}!`);
+      const unavailablePayload: ResourceUnavailablePayload = {
+        incidentId,
+        agentRole: 'FIRE',
+        requestedResourceKind: 'FIRE_TRUCK',
+        requestedCount: requirements.count,
+        availableCount: 0,
+        reason: 'All regional fire apparatus and pumper engines deployed on active fire scenes',
+        suggestedEscalation: true,
+      };
+
+      await this.emitEvent(
+        AgentEventType.RESOURCE_UNAVAILABLE,
+        'MASTER',
+        incidentId,
+        severity,
+        unavailablePayload
+      );
+      return;
+    }
+
+    // Lead apparatus represents the primary command engine
+    const leadMatch = selectedMatches[0];
+    const totalWater = selectedMatches.reduce((acc, m) => acc + m.truck.waterCapacityLiters, 0);
+    const dispatchedCallSigns = selectedMatches
+      .map((m) => `${m.truck.callSign} (${m.truck.type}, ${m.truck.waterCapacityLiters}L)`)
+      .join(', ');
+
+    // Mark trucks assigned in DB
+    for (const m of selectedMatches) {
+      if (this.dbAssignFireTruck) {
+        this.dbAssignFireTruck(m.truck.id, incidentId);
+      }
+    }
+
+    this.allocatedResourcesCount += selectedMatches.length;
 
     const allocationPayload: ResourceAllocatedPayload = {
       incidentId,
@@ -57,30 +346,28 @@ export class FireAgent extends BaseAgent {
         id: `alloc-fire-${Date.now()}`,
         incidentId,
         resourceKind: 'FIRE_TRUCK',
-        resourceId: apparatusType === 'HAZMAT' ? 'ft-003' : apparatusType === 'LADDER' ? 'ft-002' : 'ft-001',
+        resourceId: leadMatch.truck.id,
         agentRole: 'FIRE',
         status: 'DISPATCHED',
         dispatchedAt: new Date().toISOString(),
-        distanceKm: simulatedDistKm,
-        estimatedArrivalDurationMinutes: estMinutes,
-        routeGeometry: routeCoords,
-        notes: `Matched apparatus ${apparatusType} for incident type ${incidentType}`,
+        distanceKm: leadMatch.distanceKm,
+        estimatedArrivalDurationMinutes: leadMatch.etaMinutes,
+        routeGeometry: leadMatch.routeWaypoints,
+        notes: `${requirements.tacticalNotes} Dispatched apparatus: ${dispatchedCallSigns}. Combined water volume: ${totalWater} Liters.`,
         updatedAt: new Date().toISOString(),
       },
       resourceDetails: {
-        callSign: apparatusType === 'HAZMAT' ? 'HAZMAT-01' : apparatusType === 'LADDER' ? 'LADDER-01' : 'TENDER-01',
-        vehicleNumber: 'MH-12-FD-0011',
-        type: apparatusType,
+        callSign: leadMatch.truck.callSign,
+        vehicleNumber: leadMatch.truck.vehicleNumber,
+        type: leadMatch.truck.type,
         originLocation: {
-          latitude: location.latitude + 0.025,
-          longitude: location.longitude - 0.018,
+          latitude: leadMatch.truck.location.latitude,
+          longitude: leadMatch.truck.location.longitude,
         },
-        estimatedArrivalMinutes: estMinutes,
-        routeCoordinates: routeCoords,
+        estimatedArrivalMinutes: leadMatch.etaMinutes,
+        routeCoordinates: leadMatch.routeWaypoints,
       },
     };
-
-    this.allocatedResourcesCount++;
 
     await this.emitEvent(
       AgentEventType.RESOURCE_ALLOCATED,
@@ -90,7 +377,8 @@ export class FireAgent extends BaseAgent {
       allocationPayload
     );
 
-    console.log(`[Fire Agent] Dispatched ${allocationPayload.resourceDetails.callSign} to Incident ${incidentId} (ETA: ${estMinutes} min)`);
+    console.log(
+      `[Fire Agent] Dispatched ${selectedMatches.length} apparatus [${dispatchedCallSigns}] to Incident ${incidentId} (Lead ETA: ${leadMatch.etaMinutes} min)`
+    );
   }
 }
-
