@@ -581,6 +581,122 @@ export function createApp() {
     }
   });
 
+  // ============================================================================
+  // SIMULATION & LIVE MAP STATE ENDPOINTS (PHASE 6)
+  // ============================================================================
+
+  // 1. Get full aggregated simulation state for live map visualization
+  app.get('/api/simulation/state', (_req: Request, res: Response) => {
+    try {
+      const incidents = incidentService.getIncidents({ limit: 100 }).filter((i) => i.status !== 'REJECTED');
+      const hospitals = hospitalService.getAllHospitals();
+      const policeStations = dispatchService.getAllPoliceStations();
+      const fireStations = dispatchService.getAllFireStations();
+      const disasterTeams = disasterService.getAllDisasterTeams();
+      const shelters = disasterService.getAllShelters();
+      const evacuationZones = disasterService.getActiveEvacuationZones();
+      const activeMissions = dispatchService.getActiveMissions();
+      const recentLogs = disasterService.getAgentActivityLogs({ limit: 20 });
+
+      return res.json({
+        simulationTime: new Date().toISOString(),
+        incidents,
+        hospitals,
+        policeStations,
+        fireStations,
+        disasterTeams,
+        shelters,
+        evacuationZones,
+        activeMissions,
+        recentLogs,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 2. Trigger automated multi-agency test mission
+  app.post('/api/simulation/trigger-mission', async (req: Request, res: Response) => {
+    try {
+      const { scenario } = req.body;
+
+      const scenarios: Record<string, any> = {
+        COLLAPSE: {
+          type: 'BUILDING_COLLAPSE',
+          title: 'Structural Failure at Phoenix Marketcity Aegis Wing',
+          description: 'Reported partial ceiling collapse in retail atrium with trapped individuals and dust plume',
+          severity: 5,
+          location: {
+            latitude: 18.5621,
+            longitude: 73.9167,
+            address: 'Phoenix Marketcity, Viman Nagar East',
+          },
+        },
+        FIRE: {
+          type: 'FIRE_STRUCTURE',
+          title: '3-Alarm Commercial Fire at World Trade Center Tower 2',
+          description: 'Heavy black smoke and visible flames on floors 4-6, multiple office workers evacuating',
+          severity: 4,
+          location: {
+            latitude: 18.5529,
+            longitude: 73.9352,
+            address: 'World Trade Center, Kharadi IT Park',
+          },
+        },
+        TRAFFIC: {
+          type: 'TRAFFIC_ACCIDENT',
+          title: 'Mass Pileup on Western Expressway Bypass',
+          description: 'Multiple vehicle collision involving tanker truck and commuter bus with injured passengers',
+          severity: 3,
+          location: {
+            latitude: 18.5714,
+            longitude: 73.7842,
+            address: 'Western Expressway Exit 14, Hinjawadi',
+          },
+        },
+      };
+
+      const selected = scenarios[scenario] || scenarios.COLLAPSE;
+
+      const incident = await incidentService.createIncident({
+        type: selected.type,
+        title: selected.title,
+        description: selected.description,
+        severity: selected.severity,
+        location: selected.location,
+        reporter: {
+          name: 'City Simulation Controller',
+          phone: '+91-20-25550000',
+          ipAddress: '127.0.0.1',
+          isRegisteredUser: true,
+        },
+        submittedVia: 'OPERATOR_SOS',
+      });
+
+      return res.status(201).json({
+        message: 'Simulation mission triggered successfully across all 5 agents',
+        incident,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 3. Reset vehicle states and active missions
+  app.post('/api/simulation/reset', (_req: Request, res: Response) => {
+    try {
+      db.run("UPDATE ambulances SET status = 'AVAILABLE', assigned_incident_id = NULL");
+      db.run("UPDATE police_units SET status = 'AVAILABLE', assigned_incident_id = NULL");
+      db.run("UPDATE fire_trucks SET status = 'AVAILABLE', assigned_incident_id = NULL");
+      db.run("UPDATE disaster_teams SET status = 'AVAILABLE', assigned_incident_id = NULL");
+      db.run("UPDATE incidents SET status = 'RESOLVED' WHERE tracking_number LIKE 'AEGIS-SIM%'");
+
+      return res.json({ message: 'Simulation fleet state reset successfully' });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
   // Global error handler
   app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     console.error('[API Error]:', err);

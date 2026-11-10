@@ -167,10 +167,15 @@ export class DispatchService {
     const incidents = db.query("SELECT * FROM incidents WHERE status IN ('VERIFIED', 'DISPATCHING', 'IN_PROGRESS') ORDER BY severity DESC");
 
     return incidents.map((inc: any) => {
-      const allocations = db.query('SELECT * FROM allocations WHERE incident_id = ?', [inc.id]);
+      const rawAllocations = db.query('SELECT * FROM allocations WHERE incident_id = ?', [inc.id]);
+      const allocations = rawAllocations.map((a: any) => ({
+        ...a,
+        route_geometry: typeof a.route_geometry === 'string' ? JSON.parse(a.route_geometry) : a.route_geometry,
+      }));
       const policeUnits = db.query('SELECT * FROM police_units WHERE assigned_incident_id = ?', [inc.id]);
       const fireTrucks = db.query('SELECT * FROM fire_trucks WHERE assigned_incident_id = ?', [inc.id]);
       const ambulances = db.query('SELECT * FROM ambulances WHERE assigned_incident_id = ?', [inc.id]);
+      const disasterTeams = db.query('SELECT * FROM disaster_teams WHERE assigned_incident_id = ?', [inc.id]);
 
       return {
         incident: {
@@ -186,11 +191,13 @@ export class DispatchService {
           },
           status: inc.status,
           confidenceScore: inc.confidence_score,
+          activatedAgents: inc.activated_agents ? JSON.parse(inc.activated_agents) : [],
         },
         dispatchedFleet: {
           policeUnits,
           fireTrucks,
           ambulances,
+          disasterTeams,
         },
         allocations,
       };

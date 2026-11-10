@@ -9,6 +9,7 @@ import {
   Building2,
   Shield,
   LifeBuoy,
+  MapPin,
 } from 'lucide-react';
 import { IncidentReportForm } from './components/IncidentReportForm.js';
 import { LiveIncidentFeed } from './components/LiveIncidentFeed.js';
@@ -17,9 +18,10 @@ import { HospitalBedTracker } from './components/HospitalBedTracker.js';
 import { HospitalStaffPortal } from './components/HospitalStaffPortal.js';
 import { TacticalDispatchHUD } from './components/TacticalDispatchHUD.js';
 import { DisasterCoordinationHUD } from './components/DisasterCoordinationHUD.js';
+import { LiveSimulationMap } from './components/LiveSimulationMap.js';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'REPORT' | 'HOSPITALS' | 'STAFF' | 'TACTICAL' | 'DISASTER' | 'FEED'>('REPORT');
+  const [activeTab, setActiveTab] = useState<'MAP' | 'REPORT' | 'HOSPITALS' | 'STAFF' | 'TACTICAL' | 'DISASTER' | 'FEED'>('MAP');
   const [isReviewOpen, setIsReviewOpen] = useState(false);
   const [pendingReviewCount, setPendingReviewCount] = useState(0);
 
@@ -49,8 +51,8 @@ export default function App() {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-black tracking-tight text-white">AEGIS EMERGENCY</h1>
-              <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-400 border border-amber-500/30">
-                Phase 5: Disaster & Inter-Agent Coordination
+              <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                Phase 6: Live Simulation Map & Fleet Tracking
               </span>
             </div>
             <p className="text-xs text-slate-400">Autonomous Multi-Agent Crisis Telemetry & Dispatch Grid</p>
@@ -89,6 +91,19 @@ export default function App() {
       <main className="flex-1 max-w-7xl mx-auto w-full p-6">
         {/* Navigation Tabs */}
         <div className="flex items-center space-x-2 mb-6 border-b border-slate-800 pb-3 overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => setActiveTab('MAP')}
+            className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
+              activeTab === 'MAP'
+                ? 'bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 shadow-sm shadow-emerald-500/10'
+                : 'text-slate-400 hover:text-white hover:bg-slate-900'
+            }`}
+          >
+            <MapPin className="w-4 h-4 text-emerald-400" />
+            <span>Live Map Simulation (Realtime CAD)</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setActiveTab('REPORT')}
@@ -169,6 +184,12 @@ export default function App() {
         </div>
 
         {/* Dynamic Views */}
+        {activeTab === 'MAP' && (
+          <div className="w-full">
+            <LiveSimulationMap />
+          </div>
+        )}
+
         {activeTab === 'REPORT' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2">
@@ -220,7 +241,7 @@ export default function App() {
 
       {/* Footer */}
       <footer className="border-t border-slate-800 px-6 py-4 text-center text-xs text-slate-500">
-        Aegis Autonomous Multi-Agent Emergency System &bull; Phase 5: Disaster Protocol, Mutual Aid & Inter-Agent Coordination
+        Aegis Autonomous Multi-Agent Emergency System &bull; Phase 6: Live Simulation Map & Fleet Tracking Engine
       </footer>
     </div>
   );

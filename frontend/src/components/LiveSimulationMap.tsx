@@ -1,0 +1,990 @@
+import React, { useEffect, useRef, useState } from 'react';
+import L from 'leaflet';
+import { io } from 'socket.io-client';
+import {
+  Play,
+  Pause,
+  RotateCcw,
+  Zap,
+  Activity,
+  Clock,
+  X,
+  Car,
+  Flame,
+  Crosshair,
+  Loader2,
+} from 'lucide-react';
+
+interface SimulationState {
+  simulationTime: string;
+  incidents: any[];
+  hospitals: any[];
+  policeStations: any[];
+  fireStations: any[];
+  disasterTeams: any[];
+  shelters: any[];
+  evacuationZones: any[];
+  activeMissions: any[];
+  recentLogs: any[];
+}
+
+interface SimulatedUnit {
+  id: string;
+  callSign: string;
+  kind: 'AMBULANCE' | 'POLICE_UNIT' | 'FIRE_TRUCK' | 'DISASTER_TEAM';
+  incidentId: string;
+  incidentTracking: string;
+  waypoints: { lat: number; lng: number }[];
+  currentProgress: number; // 0 to 1
+  currentLat: number;
+  currentLng: number;
+  bearing: number;
+  status: 'DISPATCHED' | 'EN_ROUTE' | 'ON_SCENE' | 'TRANSPORTING' | 'RETURNING';
+  destinationName?: string;
+  speedMultiplier: number;
+}
+
+export const LiveSimulationMap: React.FC = () => {
+  const mapContainerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<L.Map | null>(null);
+
+  // Layer groups for clean toggling
+  const layersRef = useRef<{
+    incidents: L.LayerGroup;
+    units: L.LayerGroup;
+    routes: L.LayerGroup;
+    hospitals: L.LayerGroup;
+    police: L.LayerGroup;
+    fire: L.LayerGroup;
+    disaster: L.LayerGroup;
+    evacuation: L.LayerGroup;
+  } | null>(null);
+
+  // Simulation controls state
+  const [isPlaying, setIsPlaying] = useState<boolean>(true);
+  const [speedMultiplier, setSpeedMultiplier] = useState<number>(1);
+  const [selectedIncident, setSelectedIncident] = useState<any | null>(null);
+  const [isTimelineOpen, setIsTimelineOpen] = useState<boolean>(true);
+  const [simState, setSimState] = useState<SimulationState | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+
+  // Active simulated vehicles moving on the map
+  const [simulatedUnits, setSimulatedUnits] = useState<SimulatedUnit[]>([]);
+
+  // Layer filter toggles
+  const [visibleLayers, setVisibleLayers] = useState({
+    incidents: true,
+    units: true,
+    routes: true,
+    hospitals: true,
+    police: true,
+    fire: true,
+    disaster: true,
+    evacuation: true,
+  });
+
+  // Calculate bearing angle between two lat/lng points
+  const calculateBearing = (startLat: number, startLng: number, destLat: number, destLng: number): number => {
+    const toRad = (deg: number) => (deg * Math.PI) / 180;
+    const toDeg = (rad: number) => (rad * 180) / Math.PI;
+
+    const y = Math.sin(toRad(destLng - startLng)) * Math.cos(toRad(destLat));
+    const x =
+      Math.cos(toRad(startLat)) * Math.sin(toRad(destLat)) -
+      Math.sin(toRad(startLat)) * Math.cos(toRad(destLat)) * Math.cos(toRad(destLng - startLng));
+
+    const bearing = (toDeg(Math.atan2(y, x)) + 360) % 360;
+    return bearing;
+  };
+
+  // Interpolate position along waypoint sequence
+  const interpolatePosition = (
+    waypoints: { lat: number; lng: number }[],
+    progress: number
+  ): { lat: number; lng: number; bearing: number } => {
+    if (waypoints.length === 0) return { lat: 18.5204, lng: 73.8567, bearing: 0 };
+    if (waypoints.length === 1 || progress <= 0) {
+      return { lat: waypoints[0].lat, lng: waypoints[0].lng, bearing: 0 };
+    }
+    if (progress >= 1) {
+      const last = waypoints[waypoints.length - 1];
+      const prev = waypoints[waypoints.length - 2] || last;
+      return { lat: last.lat, lng: last.lng, bearing: calculateBearing(prev.lat, prev.lng, last.lat, last.lng) };
+    }
+
+    const totalSegments = waypoints.length - 1;
+    const segmentIndex = Math.min(Math.floor(progress * totalSegments), totalSegments - 1);
+    const segmentProgress = (progress * totalSegments) - segmentIndex;
+
+    const p1 = waypoints[segmentIndex];
+    const p2 = waypoints[segmentIndex + 1];
+
+    const lat = p1.lat + (p2.lat - p1.lat) * segmentProgress;
+    const lng = p1.lng + (p2.lng - p1.lng) * segmentProgress;
+    const bearing = calculateBearing(p1.lat, p1.lng, p2.lat, p2.lng);
+
+    return { lat, lng, bearing };
+  };
+
+  // 1. Fetch initial simulation state
+  const fetchSimulationState = async () => {
+    try {
+      const res = await fetch('http://localhost:5000/api/simulation/state');
+      const data = await res.json();
+      setSimState(data);
+      extractUnitsFromMissions(data.activeMissions || []);
+      setLoading(false);
+    } catch (err) {
+      console.error('Failed to load simulation state:', err);
+      setLoading(false);
+    }
+  };
+
+  // Transform active missions into moving simulated units
+  const extractUnitsFromMissions = (missions: any[]) => {
+    const units: SimulatedUnit[] = [];
+
+    missions.forEach((mission: any) => {
+      const inc = mission.incident;
+      const allocations = mission.allocations || [];
+
+      // Ambulances
+      (mission.dispatchedFleet?.ambulances || []).forEach((amb: any, idx: number) => {
+        const alloc = allocations.find((a: any) => a.resource_id === amb.id) || allocations[0];
+        const rawCoords = alloc?.route_geometry || [
+          { lat: amb.latitude || 18.5312, lng: amb.longitude || 73.8445 },
+          { lat: (amb.latitude || 18.5312) + (inc.location.latitude - (amb.latitude || 18.5312)) * 0.5, lng: (amb.longitude || 73.8445) + (inc.location.longitude - (amb.longitude || 73.8445)) * 0.5 },
+          { lat: inc.location.latitude, lng: inc.location.longitude },
+        ];
+
+        units.push({
+          id: amb.id,
+          callSign: amb.call_sign || `AMB-${idx + 1}`,
+          kind: 'AMBULANCE',
+          incidentId: inc.id,
+          incidentTracking: inc.trackingNumber,
+          waypoints: rawCoords,
+          currentProgress: 0.1 + (idx * 0.15),
+          currentLat: rawCoords[0].lat,
+          currentLng: rawCoords[0].lng,
+          bearing: 0,
+          status: 'EN_ROUTE',
+          speedMultiplier: 1.0,
+        });
+      });
+
+      // Police Units
+      (mission.dispatchedFleet?.policeUnits || []).forEach((police: any, idx: number) => {
+        const alloc = allocations.find((a: any) => a.resource_id === police.id) || allocations[0];
+        const rawCoords = alloc?.route_geometry || [
+          { lat: police.latitude || 18.5301, lng: police.longitude || 73.8504 },
+          { lat: (police.latitude || 18.5301) + (inc.location.latitude - (police.latitude || 18.5301)) * 0.5, lng: (police.longitude || 73.8504) + (inc.location.longitude - (police.longitude || 73.8504)) * 0.5 },
+          { lat: inc.location.latitude, lng: inc.location.longitude },
+        ];
+
+        units.push({
+          id: police.id,
+          callSign: police.call_sign || `PATROL-${idx + 1}`,
+          kind: 'POLICE_UNIT',
+          incidentId: inc.id,
+          incidentTracking: inc.trackingNumber,
+          waypoints: rawCoords,
+          currentProgress: 0.2 + (idx * 0.12),
+          currentLat: rawCoords[0].lat,
+          currentLng: rawCoords[0].lng,
+          bearing: 0,
+          status: 'EN_ROUTE',
+          speedMultiplier: 1.15,
+        });
+      });
+
+      // Fire Trucks
+      (mission.dispatchedFleet?.fireTrucks || []).forEach((truck: any, idx: number) => {
+        const alloc = allocations.find((a: any) => a.resource_id === truck.id) || allocations[0];
+        const rawCoords = alloc?.route_geometry || [
+          { lat: truck.latitude || 18.5322, lng: truck.longitude || 73.8745 },
+          { lat: (truck.latitude || 18.5322) + (inc.location.latitude - (truck.latitude || 18.5322)) * 0.5, lng: (truck.longitude || 73.8745) + (inc.location.longitude - (truck.longitude || 73.8745)) * 0.5 },
+          { lat: inc.location.latitude, lng: inc.location.longitude },
+        ];
+
+        units.push({
+          id: truck.id,
+          callSign: truck.call_sign || `ENGINE-${idx + 1}`,
+          kind: 'FIRE_TRUCK',
+          incidentId: inc.id,
+          incidentTracking: inc.trackingNumber,
+          waypoints: rawCoords,
+          currentProgress: 0.15 + (idx * 0.1),
+          currentLat: rawCoords[0].lat,
+          currentLng: rawCoords[0].lng,
+          bearing: 0,
+          status: 'EN_ROUTE',
+          speedMultiplier: 0.95,
+        });
+      });
+
+      // Disaster Teams
+      (mission.dispatchedFleet?.disasterTeams || []).forEach((disaster: any, idx: number) => {
+        const rawCoords = [
+          { lat: disaster.base_latitude || 18.5714, lng: disaster.base_longitude || 73.7842 },
+          { lat: (disaster.base_latitude || 18.5714) + (inc.location.latitude - (disaster.base_latitude || 18.5714)) * 0.5, lng: (disaster.base_longitude || 73.7842) + (inc.location.longitude - (disaster.base_longitude || 73.7842)) * 0.5 },
+          { lat: inc.location.latitude, lng: inc.location.longitude },
+        ];
+
+        units.push({
+          id: disaster.id,
+          callSign: disaster.team_code || `NDRF-${idx + 1}`,
+          kind: 'DISASTER_TEAM',
+          incidentId: inc.id,
+          incidentTracking: inc.trackingNumber,
+          waypoints: rawCoords,
+          currentProgress: 0.05,
+          currentLat: rawCoords[0].lat,
+          currentLng: rawCoords[0].lng,
+          bearing: 0,
+          status: 'EN_ROUTE',
+          speedMultiplier: 0.85,
+        });
+      });
+    });
+
+    setSimulatedUnits(units);
+  };
+
+  // 2. Initialize Leaflet Map
+  useEffect(() => {
+    if (!mapContainerRef.current || mapRef.current) return;
+
+    const map = L.map(mapContainerRef.current, {
+      center: [18.5304, 73.8567],
+      zoom: 13,
+      zoomControl: false,
+    });
+
+    L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+    // CartoDB Dark Matter / Voyager Map Tiles
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+      attribution: '&copy; OpenStreetMap & CartoDB',
+      maxZoom: 19,
+    }).addTo(map);
+
+    // Create layered groups
+    const layers = {
+      incidents: L.layerGroup().addTo(map),
+      units: L.layerGroup().addTo(map),
+      routes: L.layerGroup().addTo(map),
+      hospitals: L.layerGroup().addTo(map),
+      police: L.layerGroup().addTo(map),
+      fire: L.layerGroup().addTo(map),
+      disaster: L.layerGroup().addTo(map),
+      evacuation: L.layerGroup().addTo(map),
+    };
+
+    layersRef.current = layers;
+    mapRef.current = map;
+
+    fetchSimulationState();
+
+    // WebSocket listener for real-time dispatch updates
+    const socket = io('http://localhost:5000', {
+      transports: ['websocket', 'polling'],
+      withCredentials: true,
+    });
+
+    socket.on('incident:created', () => fetchSimulationState());
+    socket.on('incident:verified', () => fetchSimulationState());
+    socket.on('incident:allocated', () => fetchSimulationState());
+
+    return () => {
+      socket.disconnect();
+      map.remove();
+      mapRef.current = null;
+    };
+  }, []);
+
+  // 3. Render Static Map Layers (Incidents, Stations, Hospitals, Evacuation Zones)
+  useEffect(() => {
+    if (!mapRef.current || !layersRef.current || !simState) return;
+
+    const layers = layersRef.current;
+
+    // A. Incidents Layer
+    layers.incidents.clearLayers();
+    if (visibleLayers.incidents) {
+      simState.incidents.forEach((inc) => {
+        const severityColor =
+          inc.severity === 5
+            ? '#EF4444' // Crimson
+            : inc.severity === 4
+            ? '#F97316' // Orange-red
+            : inc.severity === 3
+            ? '#F59E0B' // Amber
+            : inc.severity === 2
+            ? '#10B981' // Emerald
+            : '#3B82F6'; // Blue
+
+        const incidentIcon = L.divIcon({
+          className: 'custom-incident-pin',
+          html: `
+            <div style="position: relative; width: 34px; height: 34px; cursor: pointer;">
+              <div style="
+                position: absolute;
+                inset: 0;
+                background: ${severityColor};
+                opacity: 0.35;
+                border-radius: 50%;
+                animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;
+              "></div>
+              <div style="
+                position: absolute;
+                inset: 4px;
+                background: ${severityColor};
+                border: 2.5px solid #ffffff;
+                border-radius: 50%;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                color: #ffffff;
+                font-weight: 900;
+                font-size: 11px;
+                box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+              ">
+                ${inc.severity}
+              </div>
+            </div>
+          `,
+          iconSize: [34, 34],
+          iconAnchor: [17, 17],
+        });
+
+        const marker = L.marker([inc.location.latitude, inc.location.longitude], {
+          icon: incidentIcon,
+        });
+
+        marker.on('click', () => {
+          setSelectedIncident(inc);
+        });
+
+        marker.bindTooltip(
+          `<strong>${inc.trackingNumber}</strong><br/>${inc.title}<br/><span style="color: ${severityColor};">Severity ${inc.severity} (${inc.status})</span>`,
+          { direction: 'top', offset: [0, -14] }
+        );
+
+        layers.incidents.addLayer(marker);
+      });
+    }
+
+    // B. Hospitals Layer
+    layers.hospitals.clearLayers();
+    if (visibleLayers.hospitals) {
+      simState.hospitals.forEach((hosp) => {
+        const hospIcon = L.divIcon({
+          className: 'custom-hosp-pin',
+          html: `
+            <div style="
+              background: #0284C7;
+              border: 2px solid #FFFFFF;
+              border-radius: 8px;
+              padding: 2px 6px;
+              color: #FFFFFF;
+              font-size: 10px;
+              font-weight: 800;
+              display: flex;
+              align-items: center;
+              gap: 3px;
+              box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+              white-space: nowrap;
+            ">
+              <span style="color: #A5F3FC;">🏥</span> ${hosp.availableBeds} beds
+            </div>
+          `,
+          iconSize: [60, 24],
+          iconAnchor: [30, 12],
+        });
+
+        const marker = L.marker([hosp.location.latitude, hosp.location.longitude], { icon: hospIcon });
+        marker.bindPopup(`
+          <div style="font-family: sans-serif; font-size: 12px;">
+            <strong style="font-size: 13px;">${hosp.name}</strong><br/>
+            <span style="color: #0284C7;">Trauma Level ${hosp.traumaLevel}</span><br/>
+            Available Beds: <strong>${hosp.availableBeds} / ${hosp.totalBeds}</strong><br/>
+            ICU Available: <strong>${hosp.icuAvailableBeds}</strong><br/>
+            Emergency: <strong>${hosp.emergencyAvailableBeds}</strong><br/>
+            Ambulances Ready: <strong>${hosp.availableAmbulances}</strong>
+          </div>
+        `);
+        layers.hospitals.addLayer(marker);
+      });
+    }
+
+    // C. Police Stations Layer
+    layers.police.clearLayers();
+    if (visibleLayers.police) {
+      simState.policeStations.forEach((ps) => {
+        const psIcon = L.divIcon({
+          className: 'custom-police-pin',
+          html: `
+            <div style="
+              background: #4F46E5;
+              border: 2px solid #FFFFFF;
+              border-radius: 8px;
+              padding: 2px 6px;
+              color: #FFFFFF;
+              font-size: 10px;
+              font-weight: 800;
+              display: flex;
+              align-items: center;
+              gap: 3px;
+              box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+            ">
+              <span>🚓</span> ${ps.availableUnits} units
+            </div>
+          `,
+          iconSize: [60, 24],
+          iconAnchor: [30, 12],
+        });
+
+        const marker = L.marker([ps.location.latitude, ps.location.longitude], { icon: psIcon });
+        marker.bindTooltip(`<strong>${ps.name}</strong> (${ps.division})<br/>Ready Units: ${ps.availableUnits}`);
+        layers.police.addLayer(marker);
+      });
+    }
+
+    // D. Fire Stations Layer
+    layers.fire.clearLayers();
+    if (visibleLayers.fire) {
+      simState.fireStations.forEach((fs) => {
+        const fsIcon = L.divIcon({
+          className: 'custom-fire-pin',
+          html: `
+            <div style="
+              background: #DC2626;
+              border: 2px solid #FFFFFF;
+              border-radius: 8px;
+              padding: 2px 6px;
+              color: #FFFFFF;
+              font-size: 10px;
+              font-weight: 800;
+              display: flex;
+              align-items: center;
+              gap: 3px;
+              box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+            ">
+              <span>🚒</span> ${fs.availableTrucks} trucks
+            </div>
+          `,
+          iconSize: [60, 24],
+          iconAnchor: [30, 12],
+        });
+
+        const marker = L.marker([fs.location.latitude, fs.location.longitude], { icon: fsIcon });
+        marker.bindTooltip(`<strong>${fs.name}</strong> (${fs.zone})<br/>Ready Apparatus: ${fs.availableTrucks}`);
+        layers.fire.addLayer(marker);
+      });
+    }
+
+    // E. Evacuation Zones & Shelters
+    layers.evacuation.clearLayers();
+    if (visibleLayers.evacuation) {
+      simState.evacuationZones.forEach((ez) => {
+        const circle = L.circle([ez.centerLocation.latitude, ez.centerLocation.longitude], {
+          radius: ez.radiusMeters,
+          color: ez.riskLevel === 'CRITICAL' ? '#EF4444' : '#F59E0B',
+          fillColor: ez.riskLevel === 'CRITICAL' ? '#EF4444' : '#F59E0B',
+          fillOpacity: 0.15,
+          weight: 2,
+          dashArray: '6, 6',
+        });
+        circle.bindTooltip(`<strong>${ez.name}</strong><br/>Radius: ${ez.radiusMeters}m (${ez.riskLevel})`);
+        layers.evacuation.addLayer(circle);
+      });
+
+      simState.shelters.forEach((sh) => {
+        const shIcon = L.divIcon({
+          className: 'custom-shelter-pin',
+          html: `
+            <div style="
+              background: #D97706;
+              border: 2px solid #FFFFFF;
+              border-radius: 8px;
+              padding: 2px 6px;
+              color: #FFFFFF;
+              font-size: 10px;
+              font-weight: 800;
+              display: flex;
+              align-items: center;
+              gap: 3px;
+              box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+            ">
+              <span>⛺</span> ${sh.availableCapacity} slots
+            </div>
+          `,
+          iconSize: [60, 24],
+          iconAnchor: [30, 12],
+        });
+
+        const marker = L.marker([sh.location.latitude, sh.location.longitude], { icon: shIcon });
+        marker.bindPopup(`<strong>${sh.name}</strong><br/>Available: ${sh.availableCapacity} / ${sh.capacity}`);
+        layers.evacuation.addLayer(marker);
+      });
+    }
+  }, [simState, visibleLayers]);
+
+  // 4. Animation Engine: Ticks every 100ms and moves active units along calculated route waypoints
+  useEffect(() => {
+    if (!isPlaying || simulatedUnits.length === 0) return;
+
+    const interval = setInterval(() => {
+      setSimulatedUnits((prevUnits) =>
+        prevUnits.map((unit) => {
+          // Increment progress along route
+          const stepDelta = 0.008 * speedMultiplier * unit.speedMultiplier;
+          let nextProgress = unit.currentProgress + stepDelta;
+          let nextStatus = unit.status;
+
+          if (nextProgress >= 1.0) {
+            nextProgress = 1.0;
+            nextStatus = 'ON_SCENE';
+          } else if (nextProgress >= 0.85) {
+            nextStatus = 'ON_SCENE';
+          } else {
+            nextStatus = 'EN_ROUTE';
+          }
+
+          const { lat, lng, bearing } = interpolatePosition(unit.waypoints, nextProgress);
+
+          return {
+            ...unit,
+            currentProgress: nextProgress,
+            currentLat: lat,
+            currentLng: lng,
+            bearing,
+            status: nextStatus,
+          };
+        })
+      );
+    }, 100);
+
+    return () => clearInterval(interval);
+  }, [isPlaying, speedMultiplier, simulatedUnits.length]);
+
+  // 5. Update Vehicle Markers and Route Polylines on Leaflet Map
+  useEffect(() => {
+    if (!mapRef.current || !layersRef.current) return;
+
+    const layers = layersRef.current;
+
+    // Draw Route Polylines
+    layers.routes.clearLayers();
+    if (visibleLayers.routes) {
+      simulatedUnits.forEach((unit) => {
+        if (unit.waypoints.length < 2) return;
+
+        const routeColor =
+          unit.kind === 'AMBULANCE'
+            ? '#EF4444'
+            : unit.kind === 'POLICE_UNIT'
+            ? '#3B82F6'
+            : unit.kind === 'FIRE_TRUCK'
+            ? '#F59E0B'
+            : '#10B981';
+
+        const latLngs = unit.waypoints.map((w) => [w.lat, w.lng] as [number, number]);
+        const polyline = L.polyline(latLngs, {
+          color: routeColor,
+          weight: 3.5,
+          opacity: 0.65,
+          dashArray: unit.kind === 'AMBULANCE' ? '4, 6' : undefined,
+        });
+
+        layers.routes.addLayer(polyline);
+      });
+    }
+
+    // Draw Animated Vehicle Markers
+    layers.units.clearLayers();
+    if (visibleLayers.units) {
+      simulatedUnits.forEach((unit) => {
+        const iconSymbol =
+          unit.kind === 'AMBULANCE'
+            ? '🚑'
+            : unit.kind === 'POLICE_UNIT'
+            ? '🚓'
+            : unit.kind === 'FIRE_TRUCK'
+            ? '🚒'
+            : '🛡️';
+
+        const unitBg =
+          unit.kind === 'AMBULANCE'
+            ? '#EF4444'
+            : unit.kind === 'POLICE_UNIT'
+            ? '#2563EB'
+            : unit.kind === 'FIRE_TRUCK'
+            ? '#DC2626'
+            : '#059669';
+
+        const vehicleIcon = L.divIcon({
+          className: 'custom-vehicle-marker',
+          html: `
+            <div style="
+              transform: rotate(${unit.bearing}deg);
+              transition: transform 0.2s ease;
+              width: 32px;
+              height: 32px;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+            ">
+              <div style="
+                background: ${unitBg};
+                width: 28px;
+                height: 28px;
+                border-radius: 50%;
+                border: 2px solid #FFFFFF;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                font-size: 14px;
+                box-shadow: 0 4px 10px rgba(0,0,0,0.5);
+              ">
+                ${iconSymbol}
+              </div>
+            </div>
+          `,
+          iconSize: [32, 32],
+          iconAnchor: [16, 16],
+        });
+
+        const marker = L.marker([unit.currentLat, unit.currentLng], { icon: vehicleIcon });
+        marker.bindTooltip(
+          `<strong>${unit.callSign}</strong> (${unit.kind})<br/>Status: <strong>${unit.status}</strong><br/>Heading: ${unit.bearing.toFixed(0)}°`,
+          { direction: 'top', offset: [0, -12] }
+        );
+
+        layers.units.addLayer(marker);
+      });
+    }
+  }, [simulatedUnits, visibleLayers]);
+
+  // Trigger test crisis on demand
+  const handleTriggerScenario = async (scenario: string) => {
+    try {
+      setLoading(true);
+      await fetch('http://localhost:5000/api/simulation/trigger-mission', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scenario }),
+      });
+      await fetchSimulationState();
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Reset simulation
+  const handleResetSimulation = async () => {
+    try {
+      setLoading(true);
+      await fetch('http://localhost:5000/api/simulation/reset', { method: 'POST' });
+      setSimulatedUnits([]);
+      setSelectedIncident(null);
+      await fetchSimulationState();
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="relative w-full h-[calc(100vh-140px)] rounded-2xl overflow-hidden border border-slate-800 shadow-2xl flex flex-col">
+      {/* 1. TOP FLOATING CONTROL BAR */}
+      <div className="absolute top-4 left-4 right-4 z-[1000] flex flex-wrap items-center justify-between gap-3 bg-slate-900/90 backdrop-blur-md border border-slate-800 p-3 rounded-2xl shadow-xl">
+        {/* Play / Pause / Speed Controls */}
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setIsPlaying(!isPlaying)}
+            className={`p-2.5 rounded-xl text-white font-semibold transition flex items-center gap-2 ${
+              isPlaying ? 'bg-amber-600 hover:bg-amber-500' : 'bg-emerald-600 hover:bg-emerald-500'
+            }`}
+          >
+            {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+            <span className="text-xs">{isPlaying ? 'Pause Simulation' : 'Resume'}</span>
+          </button>
+
+          <div className="flex items-center bg-slate-800 rounded-xl p-1 border border-slate-700">
+            {[1, 2, 5].map((multiplier) => (
+              <button
+                key={multiplier}
+                onClick={() => setSpeedMultiplier(multiplier)}
+                className={`px-2.5 py-1 text-xs font-bold rounded-lg transition ${
+                  speedMultiplier === multiplier ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {multiplier}x
+              </button>
+            ))}
+          </div>
+
+          <button
+            onClick={handleResetSimulation}
+            className="p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl border border-slate-700 transition"
+            title="Reset Fleet & Missions"
+          >
+            <RotateCcw className="w-4 h-4" />
+          </button>
+
+          {loading && (
+            <div className="flex items-center gap-1.5 px-2 text-xs text-emerald-400 font-mono">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>SYNCING</span>
+            </div>
+          )}
+        </div>
+
+        {/* Quick Crisis Scenarios */}
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-slate-400 font-medium hidden sm:inline">Deploy Scenario:</span>
+          <button
+            onClick={() => handleTriggerScenario('COLLAPSE')}
+            className="px-3 py-1.5 bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-500/30 text-xs font-bold rounded-lg transition flex items-center gap-1.5"
+          >
+            <Zap className="w-3.5 h-3.5" />
+            Structural Collapse (Sev 5)
+          </button>
+          <button
+            onClick={() => handleTriggerScenario('FIRE')}
+            className="px-3 py-1.5 bg-orange-600/20 hover:bg-orange-600/30 text-orange-400 border border-orange-500/30 text-xs font-bold rounded-lg transition flex items-center gap-1.5"
+          >
+            <Flame className="w-3.5 h-3.5" />
+            3-Alarm Fire (Sev 4)
+          </button>
+          <button
+            onClick={() => handleTriggerScenario('TRAFFIC')}
+            className="px-3 py-1.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-400 border border-amber-500/30 text-xs font-bold rounded-lg transition flex items-center gap-1.5"
+          >
+            <Car className="w-3.5 h-3.5" />
+            Pileup (Sev 3)
+          </button>
+        </div>
+
+        {/* Layer Visibility Toggles */}
+        <div className="flex items-center gap-1.5 overflow-x-auto">
+          <button
+            onClick={() => setVisibleLayers((p) => ({ ...p, routes: !p.routes }))}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+              visibleLayers.routes ? 'bg-slate-800 border-amber-500/50 text-amber-300' : 'bg-slate-900 border-slate-800 text-slate-500'
+            }`}
+          >
+            Routes
+          </button>
+          <button
+            onClick={() => setVisibleLayers((p) => ({ ...p, units: !p.units }))}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+              visibleLayers.units ? 'bg-slate-800 border-blue-500/50 text-blue-300' : 'bg-slate-900 border-slate-800 text-slate-500'
+            }`}
+          >
+            Units ({simulatedUnits.length})
+          </button>
+          <button
+            onClick={() => setVisibleLayers((p) => ({ ...p, hospitals: !p.hospitals }))}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+              visibleLayers.hospitals ? 'bg-slate-800 border-cyan-500/50 text-cyan-300' : 'bg-slate-900 border-slate-800 text-slate-500'
+            }`}
+          >
+            Hospitals
+          </button>
+          <button
+            onClick={() => setVisibleLayers((p) => ({ ...p, evacuation: !p.evacuation }))}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+              visibleLayers.evacuation ? 'bg-slate-800 border-red-500/50 text-red-300' : 'bg-slate-900 border-slate-800 text-slate-500'
+            }`}
+          >
+            Evac Zones
+          </button>
+        </div>
+      </div>
+
+      {/* 2. LEAFLET MAP CONTAINER */}
+      <div ref={mapContainerRef} className="w-full h-full z-0 bg-slate-950" />
+
+      {/* 3. 5-AGENT LIVE HEALTH HUD (Bottom Left Floating) */}
+      <div className="absolute bottom-6 left-6 z-[1000] bg-slate-900/90 backdrop-blur-md border border-slate-800 p-3.5 rounded-2xl shadow-xl w-72 space-y-2.5">
+        <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+          <div className="flex items-center gap-2">
+            <Activity className="w-4 h-4 text-emerald-400 animate-pulse" />
+            <span className="text-xs font-bold text-white uppercase tracking-wider">5-Agent Cluster HUD</span>
+          </div>
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400">
+            SYNCED
+          </span>
+        </div>
+
+        <div className="space-y-1.5 text-xs">
+          <div className="flex items-center justify-between text-slate-300">
+            <span className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-purple-500"></span> Master Coordinator
+            </span>
+            <span className="text-[11px] font-mono text-purple-400">AUTONOMOUS</span>
+          </div>
+          <div className="flex items-center justify-between text-slate-300">
+            <span className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-blue-500"></span> Hospital Agent
+            </span>
+            <span className="text-[11px] font-mono text-blue-400">5 HOSPITALS</span>
+          </div>
+          <div className="flex items-center justify-between text-slate-300">
+            <span className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-indigo-500"></span> Police Agent
+            </span>
+            <span className="text-[11px] font-mono text-indigo-400">4 STATIONS</span>
+          </div>
+          <div className="flex items-center justify-between text-slate-300">
+            <span className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-red-500"></span> Fire Agent
+            </span>
+            <span className="text-[11px] font-mono text-red-400">4 STATIONS</span>
+          </div>
+          <div className="flex items-center justify-between text-slate-300">
+            <span className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-amber-500"></span> Disaster Agent
+            </span>
+            <span className="text-[11px] font-mono text-amber-400">NDRF / SDRF</span>
+          </div>
+        </div>
+      </div>
+
+      {/* 4. ALLOCATION TIMELINE DRAWER (Bottom Right Floating) */}
+      <div className="absolute bottom-6 right-6 z-[1000] w-80 bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-2xl shadow-xl overflow-hidden transition-all">
+        <div
+          onClick={() => setIsTimelineOpen(!isTimelineOpen)}
+          className="p-3 bg-slate-800/60 border-b border-slate-800 flex items-center justify-between cursor-pointer"
+        >
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-200">
+            <Clock className="w-4 h-4 text-amber-400" />
+            <span>Allocation Event Log ({simState?.recentLogs.length || 0})</span>
+          </div>
+          <span className="text-xs text-slate-400">{isTimelineOpen ? '▼' : '▲'}</span>
+        </div>
+
+        {isTimelineOpen && (
+          <div className="max-h-56 overflow-y-auto p-3 space-y-2">
+            {(!simState?.recentLogs || simState.recentLogs.length === 0) ? (
+              <p className="text-xs text-slate-500 text-center py-4">Awaiting live dispatch events...</p>
+            ) : (
+              simState.recentLogs.map((log: any) => (
+                <div key={log.id} className="text-xs p-2 rounded-lg bg-slate-950/60 border border-slate-800/80">
+                  <div className="flex items-center justify-between text-[10px] text-slate-400">
+                    <span className="font-bold text-amber-400">{log.agentRole}</span>
+                    <span>{new Date(log.timestamp).toLocaleTimeString()}</span>
+                  </div>
+                  <p className="text-slate-200 font-medium mt-0.5">{log.summary}</p>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 5. INCIDENT DETAILS DRAWER (Slide-out when an incident marker is clicked) */}
+      {selectedIncident && (
+        <div className="absolute top-20 right-6 z-[1001] w-96 bg-slate-900 border border-slate-700/80 rounded-2xl p-5 shadow-2xl space-y-4 max-h-[calc(100vh-220px)] overflow-y-auto">
+          <div className="flex items-start justify-between border-b border-slate-800 pb-3">
+            <div>
+              <span className="px-2 py-0.5 rounded text-xs font-mono font-bold bg-red-500/20 text-red-400 border border-red-500/30">
+                {selectedIncident.trackingNumber}
+              </span>
+              <h3 className="text-base font-bold text-white mt-1">{selectedIncident.title}</h3>
+              <p className="text-xs text-slate-400">{selectedIncident.type}</p>
+            </div>
+            <button
+              onClick={() => setSelectedIncident(null)}
+              className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="space-y-2 text-xs">
+            <div className="flex justify-between p-2 bg-slate-950/60 rounded-lg">
+              <span className="text-slate-400">Severity Rating</span>
+              <span className="font-bold text-red-400">Severity {selectedIncident.severity} / 5</span>
+            </div>
+            <div className="flex justify-between p-2 bg-slate-950/60 rounded-lg">
+              <span className="text-slate-400">Confidence Score</span>
+              <span className="font-bold text-emerald-400">{selectedIncident.confidenceScore}% (Verified)</span>
+            </div>
+            <div className="p-2 bg-slate-950/60 rounded-lg">
+              <span className="text-slate-400 block mb-0.5">Location</span>
+              <span className="text-slate-200 font-medium">
+                {selectedIncident.location.address || `${selectedIncident.location.latitude}, ${selectedIncident.location.longitude}`}
+              </span>
+            </div>
+          </div>
+
+          {/* Responding fleet to this incident */}
+          <div>
+            <span className="text-xs font-bold text-slate-300 uppercase tracking-wider block mb-2">
+              Responding Fleet & Waypoints
+            </span>
+            <div className="space-y-1.5">
+              {simulatedUnits.filter((u) => u.incidentId === selectedIncident.id).length === 0 ? (
+                <p className="text-xs text-slate-500">Fleet allocation initializing...</p>
+              ) : (
+                simulatedUnits
+                  .filter((u) => u.incidentId === selectedIncident.id)
+                  .map((unit) => (
+                    <div
+                      key={unit.id}
+                      className="p-2.5 bg-slate-950/70 border border-slate-800 rounded-xl flex items-center justify-between text-xs"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-base">
+                          {unit.kind === 'AMBULANCE'
+                            ? '🚑'
+                            : unit.kind === 'POLICE_UNIT'
+                            ? '🚓'
+                            : unit.kind === 'FIRE_TRUCK'
+                            ? '🚒'
+                            : '🛡️'}
+                        </span>
+                        <div>
+                          <div className="font-bold text-slate-200">{unit.callSign}</div>
+                          <div className="text-[10px] text-slate-400">{unit.kind}</div>
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <span className="font-bold text-amber-400">
+                          {Math.round(unit.currentProgress * 100)}%
+                        </span>
+                        <div className="text-[10px] text-slate-400">{unit.status}</div>
+                      </div>
+                    </div>
+                  ))
+              )}
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-slate-800 flex gap-2">
+            <button
+              onClick={() => {
+                if (mapRef.current) {
+                  mapRef.current.flyTo([selectedIncident.location.latitude, selectedIncident.location.longitude], 15);
+                }
+              }}
+              className="flex-1 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl transition flex items-center justify-center gap-1.5"
+            >
+              <Crosshair className="w-3.5 h-3.5 text-blue-400" />
+              Focus on Scene
+            </button>
+            <button
+              onClick={() => setSelectedIncident(null)}
+              className="px-4 py-2 bg-red-600/80 hover:bg-red-600 text-white text-xs font-semibold rounded-xl transition"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
