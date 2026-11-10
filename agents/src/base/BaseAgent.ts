@@ -13,6 +13,7 @@ export type AgentBusSubscriber = (eventType: string, handler: (envelope: Message
 export abstract class BaseAgent {
   public readonly role: AgentRole;
   protected isRunning = false;
+  protected isPaused = false;
   protected publishToBus: AgentBusPublisher;
   protected subscribeToBus: AgentBusSubscriber;
   protected heartbeatIntervalMs: number;
@@ -128,10 +129,25 @@ export abstract class BaseAgent {
     }, this.heartbeatIntervalMs);
   }
 
+  public pause(): void {
+    this.isPaused = true;
+    console.log(`[Agent:${this.role}] PAUSED by Admin control.`);
+  }
+
+  public resume(): void {
+    this.isPaused = false;
+    console.log(`[Agent:${this.role}] RESUMED by Admin control.`);
+  }
+
+  public isAgentPaused(): boolean {
+    return this.isPaused;
+  }
+
   public getStatus() {
     return {
       role: this.role,
       isRunning: this.isRunning,
+      isPaused: this.isPaused,
       uptimeSeconds: Math.floor((Date.now() - this.startTime) / 1000),
       activeIncidents: this.activeIncidentsCount,
       allocatedResources: this.allocatedResourcesCount,

@@ -33,6 +33,8 @@ export class MasterCoordinatorAgent extends BaseAgent {
   private activeIncidents: Map<string, Incident> = new Map();
   // IP / Device submission timestamps for rate-limiting
   private reporterSubmissionHistory: Map<string, number[]> = new Map();
+  // Set of already-escalated incident IDs to prevent cyclic escalation loops
+  private escalatedIncidents: Set<string> = new Set();
   // Database delegate for explainability decision logging
   private dbLogDecision?: (log: AgentLog) => void;
 
@@ -179,6 +181,10 @@ export class MasterCoordinatorAgent extends BaseAgent {
    */
   public async handleIncidentCreated(envelope: MessageEnvelope<IncidentCreatedPayload>): Promise<void> {
     const { incident } = envelope.payload;
+    if (this.isPaused) {
+      console.warn(`[Master Agent] Incident ${incident.trackingNumber} evaluation held: Master Agent is PAUSED by Admin.`);
+      return;
+    }
     console.log(`[Master Agent] Analyzing report ${incident.trackingNumber} (${incident.type}, Severity: ${incident.severity})...`);
 
     const result = await this.evaluateIncident(incident);
@@ -407,6 +413,12 @@ export class MasterCoordinatorAgent extends BaseAgent {
   }
 
   private async handleResourceUnavailable(envelope: MessageEnvelope<any>): Promise<void> {
+    if (this.escalatedIncidents.has(envelope.correlationId)) {
+      console.warn(`[Master Agent] Incident ${envelope.correlationId} already escalated to Disaster Protocol. Skipping redundant escalation.`);
+      return;
+    }
+    this.escalatedIncidents.add(envelope.correlationId);
+
     console.warn(`[Master Agent] Resource unavailable reported by Agent:${envelope.sender} for incident ${envelope.correlationId}. Triggering auto-escalation.`);
 
     // Automatically trigger mutual aid / disaster escalation

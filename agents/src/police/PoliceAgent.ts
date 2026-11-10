@@ -190,6 +190,10 @@ export class PoliceAgent extends BaseAgent {
    * Main Handler for Police Resource Requests
    */
   public async handleResourceRequest(envelope: MessageEnvelope<ResourceRequestPayload>): Promise<void> {
+    if (this.isPaused) {
+      console.warn(`[Police Agent] Dispatch withheld: Agent is PAUSED by Admin control.`);
+      return;
+    }
     const { incidentId, incidentType, severity, location } = envelope.payload;
     console.log(`[Police Agent] Evaluating dispatch for Incident ${incidentId} (${incidentType}, Severity: ${severity})...`);
 

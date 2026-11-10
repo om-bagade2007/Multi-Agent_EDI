@@ -18,6 +18,7 @@
     "test:phase5": "node --import tsx/esm backend/src/test-phase5.ts || npx tsx backend/src/test-phase5.ts",
     "test:phase6": "node --import tsx/esm backend/src/test-phase6.ts || npx tsx backend/src/test-phase6.ts",
     "test:phase7": "node --import tsx/esm backend/src/test-phase7.ts || npx tsx backend/src/test-phase7.ts",
+    "test:phase8": "node --import tsx/esm backend/src/test-phase8.ts || npx tsx backend/src/test-phase8.ts",
     "seed": "npx tsx backend/src/db/seed.ts",
     "dev:backend": "npx tsx backend/src/server.ts",
     "dev:frontend": "npm run dev --prefix frontend",

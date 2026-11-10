@@ -259,6 +259,10 @@ export class HospitalAgent extends BaseAgent {
    * Main Allocation Handler for RESOURCE_REQUEST
    */
   public async handleResourceRequest(envelope: MessageEnvelope<ResourceRequestPayload>): Promise<void> {
+    if (this.isPaused) {
+      console.warn(`[Hospital Agent] Dispatch withheld: Agent is PAUSED by Admin control.`);
+      return;
+    }
     const { incidentId, incidentType, severity, location } = envelope.payload;
     console.log(`[Hospital Agent] Analyzing medical resource request for Incident ${incidentId} (Severity: ${severity})...`);
 

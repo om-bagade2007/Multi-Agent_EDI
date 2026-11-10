@@ -314,3 +314,20 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 CREATE INDEX IF NOT EXISTS idx_audit_logs_user ON audit_logs(user_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_action ON audit_logs(action, created_at DESC);
 
+-- 15. BROADCAST ALERTS TABLE (Emergency Public & Geo-Fenced Alerts)
+CREATE TABLE IF NOT EXISTS broadcast_alerts (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    title VARCHAR(255) NOT NULL,
+    message TEXT NOT NULL,
+    severity VARCHAR(20) NOT NULL DEFAULT 'WARNING',
+    target_area VARCHAR(100),
+    latitude DECIMAL(10, 7),
+    longitude DECIMAL(10, 7),
+    radius_meters INT,
+    sent_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    recipient_count INT DEFAULT 0,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_broadcast_alerts_time ON broadcast_alerts(created_at DESC);
+
+

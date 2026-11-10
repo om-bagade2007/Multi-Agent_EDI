@@ -1,85 +1,497 @@
-import React from 'react';
-import { LayoutDashboard, Users, Shield, Server, FileText, Bell } from 'lucide-react';
+import { useState, useEffect, useCallback } from 'react';
+import { io } from 'socket.io-client';
+import { api } from './services/api';
+import { Sidebar, AdminTab } from './components/Sidebar';
+import { Header } from './components/Header';
+import { CommandCenterTab } from './components/CommandCenterTab';
+import { MasterControlsTab } from './components/MasterControlsTab';
+import { ResourceManagementTab } from './components/ResourceManagementTab';
+import { UserManagementTab } from './components/UserManagementTab';
+import { AuditLogsTab } from './components/AuditLogsTab';
+import { ReportsTab } from './components/ReportsTab';
+import { BroadcastTab } from './components/BroadcastTab';
+import { SystemHealthTab } from './components/SystemHealthTab';
 
 export default function App() {
+  const [currentTab, setCurrentTab] = useState<AdminTab>('command-center');
+  const [isLoading, setIsLoading] = useState(false);
+
+  // Core Data Stores
+  const [metrics, setMetrics] = useState<any | null>(null);
+  const [incidents, setIncidents] = useState<any[]>([]);
+  const [reviewQueue, setReviewQueue] = useState<any[]>([]);
+  const [hospitals, setHospitals] = useState<any[]>([]);
+  const [policeStations, setPoliceStations] = useState<any[]>([]);
+  const [policeUnits, setPoliceUnits] = useState<any[]>([]);
+  const [fireStations, setFireStations] = useState<any[]>([]);
+  const [fireTrucks, setFireTrucks] = useState<any[]>([]);
+  const [disasterTeams, setDisasterTeams] = useState<any[]>([]);
+  const [shelters, setShelters] = useState<any[]>([]);
+  const [users, setUsers] = useState<any[]>([]);
+  const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [agentLogs, setAgentLogs] = useState<any[]>([]);
+  const [reportData, setReportData] = useState<any | null>(null);
+  const [reportTimeframe, setReportTimeframe] = useState<'daily' | 'weekly' | 'monthly'>('daily');
+  const [broadcasts, setBroadcasts] = useState<any[]>([]);
+  const [health, setHealth] = useState<any | null>(null);
+
+  // Inspector modal for an incident
+  const [inspectIncident, setInspectIncident] = useState<any | null>(null);
+
+  const fetchCoreData = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const [
+        metricsData,
+        incidentsData,
+        queueData,
+        hospitalsData,
+        polStationsData,
+        polUnitsData,
+        fireStationsData,
+        fireTrucksData,
+        disTeamsData,
+        sheltersData,
+        usersData,
+        auditData,
+        agLogsData,
+        repData,
+        bcData,
+        healthData,
+      ] = await Promise.all([
+        api.getMetrics().catch(() => null),
+        api.getIncidents().catch(() => []),
+        api.getReviewQueue().catch(() => []),
+        api.getHospitals().catch(() => []),
+        api.getPoliceStations().catch(() => []),
+        api.getPoliceUnits().catch(() => []),
+        api.getFireStations().catch(() => []),
+        api.getFireTrucks().catch(() => []),
+        api.getDisasterTeams().catch(() => []),
+        api.getShelters().catch(() => []),
+        api.getUsers().catch(() => []),
+        api.getAuditLogs({ limit: 50 }).catch(() => ({ logs: [] })),
+        api.getAgentLogs().catch(() => []),
+        api.getReport(reportTimeframe).catch(() => null),
+        api.getBroadcasts().catch(() => []),
+        api.getSystemHealth().catch(() => null),
+      ]);
+
+      if (metricsData) setMetrics(metricsData);
+      setIncidents(incidentsData);
+      setReviewQueue(queueData);
+      setHospitals(hospitalsData);
+      setPoliceStations(polStationsData);
+      setPoliceUnits(polUnitsData);
+      setFireStations(fireStationsData);
+      setFireTrucks(fireTrucksData);
+      setDisasterTeams(disTeamsData);
+      setShelters(sheltersData);
+      setUsers(usersData);
+      setAuditLogs(auditData.logs || []);
+      setAgentLogs(agLogsData || []);
+      if (repData) setReportData(repData);
+      setBroadcasts(bcData || []);
+      if (healthData) setHealth(healthData);
+    } catch (err) {
+      console.error('[Admin] Error refreshing data:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [reportTimeframe]);
+
+  useEffect(() => {
+    fetchCoreData();
+
+    // Setup Socket.IO subscription
+    const socket = io('http://localhost:4000', {
+      transports: ['websocket', 'polling'],
+      reconnectionAttempts: 5,
+    });
+
+    socket.on('connect', () => {
+      console.log('[Admin] Connected to central real-time grid');
+    });
+
+    socket.on('INCIDENT_CREATED', () => fetchCoreData());
+    socket.on('INCIDENT_VERIFIED', () => fetchCoreData());
+    socket.on('INCIDENT_STATUS_CHANGED', () => fetchCoreData());
+    socket.on('ALLOCATION_UPDATED', () => fetchCoreData());
+    socket.on('AGENT_STATUS_CHANGED', () => fetchCoreData());
+    socket.on('EMERGENCY_BROADCAST', () => fetchCoreData());
+
+    return () => {
+      socket.disconnect();
+    };
+  }, [fetchCoreData]);
+
+  // Actions
+  const handlePauseAgent = async (role: string) => {
+    try {
+      await api.pauseAgent(role);
+      await fetchCoreData();
+    } catch (err: any) {
+      alert(`Error pausing agent: ${err.message}`);
+    }
+  };
+
+  const handleResumeAgent = async (role: string) => {
+    try {
+      await api.resumeAgent(role);
+      await fetchCoreData();
+    } catch (err: any) {
+      alert(`Error resuming agent: ${err.message}`);
+    }
+  };
+
+  const handleApprove = async (id: string) => {
+    try {
+      await api.reviewIncident(id, 'APPROVE');
+      await fetchCoreData();
+    } catch (err: any) {
+      alert(`Error approving incident: ${err.message}`);
+    }
+  };
+
+  const handleReject = async (id: string) => {
+    try {
+      await api.reviewIncident(id, 'REJECT');
+      await fetchCoreData();
+    } catch (err: any) {
+      alert(`Error rejecting incident: ${err.message}`);
+    }
+  };
+
+  const handleMerge = async (duplicateId: string, primaryId: string) => {
+    try {
+      await api.mergeDuplicateIncident(duplicateId, primaryId);
+      await fetchCoreData();
+    } catch (err: any) {
+      alert(`Error merging incident: ${err.message}`);
+    }
+  };
+
+  const handleForceEscalate = async (incidentId: string, notes: string) => {
+    try {
+      await api.forceEscalateIncident(incidentId, notes);
+      await fetchCoreData();
+      alert('Incident escalated to Disaster Agent with priority mobilization.');
+    } catch (err: any) {
+      alert(`Error escalating incident: ${err.message}`);
+    }
+  };
+
+  const handleOverrideAllocation = async (allocationId: string, action: any, data: any) => {
+    try {
+      await api.overrideAllocation(allocationId, action, data);
+      await fetchCoreData();
+      alert(`Allocation override (${action}) executed successfully.`);
+    } catch (err: any) {
+      alert(`Error overriding allocation: ${err.message}`);
+    }
+  };
+
+  // Resource actions
+  const handleCreateHospital = async (data: any) => {
+    try {
+      await api.createHospital(data);
+      await fetchCoreData();
+    } catch (err: any) {
+      alert(`Error creating hospital: ${err.message}`);
+    }
+  };
+
+  const handleDeleteHospital = async (id: string) => {
+    if (!confirm('Are you sure you want to deactivate this hospital?')) return;
+    try {
+      await api.deleteHospital(id);
+      await fetchCoreData();
+    } catch (err: any) {
+      alert(`Error deactivating hospital: ${err.message}`);
+    }
+  };
+
+  const handleCreatePoliceStation = async (data: any) => {
+    try {
+      await api.createPoliceStation(data);
+      await fetchCoreData();
+    } catch (err: any) {
+      alert(`Error creating police station: ${err.message}`);
+    }
+  };
+
+  const handleCreatePoliceUnit = async (data: any) => {
+    try {
+      await api.createPoliceUnit(data);
+      await fetchCoreData();
+    } catch (err: any) {
+      alert(`Error creating police unit: ${err.message}`);
+    }
+  };
+
+  const handleCreateFireStation = async (data: any) => {
+    try {
+      await api.createFireStation(data);
+      await fetchCoreData();
+    } catch (err: any) {
+      alert(`Error creating fire station: ${err.message}`);
+    }
+  };
+
+  const handleCreateFireTruck = async (data: any) => {
+    try {
+      await api.createFireTruck(data);
+      await fetchCoreData();
+    } catch (err: any) {
+      alert(`Error creating fire truck: ${err.message}`);
+    }
+  };
+
+  // User actions
+  const handleCreateUser = async (data: any) => {
+    try {
+      await api.createUser(data);
+      await fetchCoreData();
+    } catch (err: any) {
+      alert(`Error creating user: ${err.message}`);
+    }
+  };
+
+  const handleResetPassword = async (id: string, newPass: string) => {
+    try {
+      await api.resetPassword(id, newPass);
+      alert('Password updated successfully.');
+    } catch (err: any) {
+      alert(`Error resetting password: ${err.message}`);
+    }
+  };
+
+  const handleForceLogout = async (id: string) => {
+    try {
+      await api.forceLogout(id);
+      alert('User session invalidated.');
+    } catch (err: any) {
+      alert(`Error: ${err.message}`);
+    }
+  };
+
+  const handleToggleActive = async (id: string, isActive: boolean) => {
+    try {
+      await api.updateUser(id, { isActive });
+      await fetchCoreData();
+    } catch (err: any) {
+      alert(`Error: ${err.message}`);
+    }
+  };
+
+  // Broadcast action
+  const handleSendBroadcast = async (data: any) => {
+    try {
+      await api.sendBroadcast(data);
+      await fetchCoreData();
+    } catch (err: any) {
+      alert(`Error broadcasting: ${err.message}`);
+    }
+  };
+
+  // Tab Titles
+  const getTabDetails = () => {
+    switch (currentTab) {
+      case 'command-center':
+        return { title: 'Operational Command Center', subtitle: 'Live incident telemetry, 5-agent status & fleet utilization' };
+      case 'master-controls':
+        return { title: 'Master Agent & Allocation Controls', subtitle: 'Incident review queue, duplicate merging & manual overrides' };
+      case 'resources':
+        return { title: 'Municipal Resource Management', subtitle: 'Hospitals, police stations, fire apparatus & disaster battalions' };
+      case 'users':
+        return { title: 'User Management & Security Access', subtitle: 'Role-based credentials, 2FA enforcement & session control' };
+      case 'audit-logs':
+        return { title: 'Audit Trail & Explainability Logs', subtitle: 'Immutable compliance trail and autonomous agent reasoning' };
+      case 'reports':
+        return { title: 'Executive Reports & Analytics', subtitle: 'Historical response-time metrics and hospital stress gauges' };
+      case 'broadcast':
+        return { title: 'Emergency Broadcast Mesh', subtitle: 'City-wide push notifications and geo-fenced public directives' };
+      case 'system-health':
+        return { title: 'Infrastructure & Telemetry Diagnostics', subtitle: 'Daemon uptime, memory footprint, database and socket status' };
+    }
+  };
+
+  const clusterStatus = metrics?.incidentSummary?.active && metrics.incidentSummary.active >= 5
+    ? 'CRITICAL'
+    : metrics?.incidentSummary?.active && metrics.incidentSummary.active >= 2
+    ? 'ELEVATED'
+    : 'NORMAL';
+
+  const tabDetails = getTabDetails();
+
   return (
-    <div className="min-h-screen bg-[#090D16] text-slate-100 flex">
-      {/* Sidebar */}
-      <aside className="w-64 border-r border-slate-800 bg-[#0c121e] flex flex-col p-4 space-y-6">
-        <div className="flex items-center space-x-3 px-2">
-          <div className="p-2 bg-indigo-600 rounded-lg">
-            <Shield className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <h1 className="font-bold text-white text-base">AEGIS COMMAND</h1>
-            <p className="text-[11px] text-slate-400">Admin Control Portal</p>
+    <div className="flex h-screen bg-[#070b14] text-slate-100 font-sans overflow-hidden">
+      {/* Navigation Sidebar */}
+      <Sidebar
+        currentTab={currentTab}
+        onSelectTab={setCurrentTab}
+        activeIncidentsCount={metrics?.incidentSummary?.active || 0}
+        reviewQueueCount={reviewQueue.length}
+      />
+
+      {/* Main Workspace */}
+      <div className="flex-1 flex flex-col h-screen overflow-hidden">
+        <Header
+          title={tabDetails.title}
+          subtitle={tabDetails.subtitle}
+          isLoading={isLoading}
+          onRefresh={fetchCoreData}
+          onOpenBroadcast={() => setCurrentTab('broadcast')}
+          clusterStatus={clusterStatus}
+        />
+
+        <main className="flex-1 p-6 overflow-y-auto space-y-6">
+          {currentTab === 'command-center' && (
+            <CommandCenterTab
+              metrics={metrics}
+              incidents={incidents}
+              onPauseAgent={handlePauseAgent}
+              onResumeAgent={handleResumeAgent}
+              onSelectIncident={(inc) => setInspectIncident(inc)}
+              onForceEscalate={(inc) => handleForceEscalate(inc.id, 'Escalated from Command Center HUD')}
+            />
+          )}
+
+          {currentTab === 'master-controls' && (
+            <MasterControlsTab
+              reviewQueue={reviewQueue}
+              allIncidents={incidents}
+              agentStatuses={metrics?.agentStatuses}
+              onApprove={handleApprove}
+              onReject={handleReject}
+              onMerge={handleMerge}
+              onForceEscalate={(id, notes) => handleForceEscalate(id, notes)}
+              onOverrideAllocation={handleOverrideAllocation}
+              onPauseAgent={handlePauseAgent}
+              onResumeAgent={handleResumeAgent}
+            />
+          )}
+
+          {currentTab === 'resources' && (
+            <ResourceManagementTab
+              hospitals={hospitals}
+              policeStations={policeStations}
+              policeUnits={policeUnits}
+              fireStations={fireStations}
+              fireTrucks={fireTrucks}
+              disasterTeams={disasterTeams}
+              shelters={shelters}
+              onCreateHospital={handleCreateHospital}
+              onDeleteHospital={handleDeleteHospital}
+              onCreatePoliceStation={handleCreatePoliceStation}
+              onCreatePoliceUnit={handleCreatePoliceUnit}
+              onCreateFireStation={handleCreateFireStation}
+              onCreateFireTruck={handleCreateFireTruck}
+            />
+          )}
+
+          {currentTab === 'users' && (
+            <UserManagementTab
+              users={users}
+              onCreateUser={handleCreateUser}
+              onUpdateUser={() => {}}
+              onResetPassword={handleResetPassword}
+              onForceLogout={handleForceLogout}
+              onToggleActive={handleToggleActive}
+            />
+          )}
+
+          {currentTab === 'audit-logs' && (
+            <AuditLogsTab
+              auditLogs={auditLogs}
+              agentLogs={agentLogs}
+              exportCsvUrl={api.getAuditExportUrl()}
+              onSearch={async (query) => {
+                const res = await api.getAuditLogs({ search: query });
+                setAuditLogs(res.logs || []);
+              }}
+              onFilterAction={async (action) => {
+                const res = await api.getAuditLogs({ action });
+                setAuditLogs(res.logs || []);
+              }}
+            />
+          )}
+
+          {currentTab === 'reports' && (
+            <ReportsTab
+              reportData={reportData}
+              timeframe={reportTimeframe}
+              onChangeTimeframe={(tf) => {
+                setReportTimeframe(tf);
+                api.getReport(tf).then(setReportData);
+              }}
+            />
+          )}
+
+          {currentTab === 'broadcast' && (
+            <BroadcastTab
+              broadcasts={broadcasts}
+              onSendBroadcast={handleSendBroadcast}
+            />
+          )}
+
+          {currentTab === 'system-health' && (
+            <SystemHealthTab health={health} />
+          )}
+        </main>
+      </div>
+
+      {/* Incident Inspector Modal */}
+      {inspectIncident && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+          <div className="bg-[#111827] border border-slate-800 rounded-2xl max-w-xl w-full p-6 space-y-4">
+            <div className="flex justify-between items-start">
+              <div>
+                <span className="font-mono font-bold text-xs text-indigo-400">{inspectIncident.trackingNumber}</span>
+                <h4 className="text-base font-bold text-white mt-1">{inspectIncident.title || inspectIncident.type}</h4>
+              </div>
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-800 text-slate-300">
+                {inspectIncident.status}
+              </span>
+            </div>
+
+            <p className="text-xs text-slate-300 bg-slate-900 p-3 rounded-xl border border-slate-800 leading-relaxed">
+              {inspectIncident.description}
+            </p>
+
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="bg-slate-900 p-3 rounded-xl border border-slate-800">
+                <span className="text-slate-500 block text-[10px] uppercase font-bold">Severity</span>
+                <span className="text-white font-bold text-sm">Level {inspectIncident.severity}</span>
+              </div>
+              <div className="bg-slate-900 p-3 rounded-xl border border-slate-800">
+                <span className="text-slate-500 block text-[10px] uppercase font-bold">AI Confidence</span>
+                <span className="text-emerald-400 font-bold text-sm">{inspectIncident.confidenceScore}%</span>
+              </div>
+            </div>
+
+            <div className="bg-slate-900 p-3 rounded-xl border border-slate-800 text-xs">
+              <span className="text-slate-500 block text-[10px] uppercase font-bold mb-1">Activated Sub-Agents</span>
+              <div className="flex space-x-2">
+                {inspectIncident.activatedAgents?.map((ag: string) => (
+                  <span key={ag} className="px-2 py-0.5 rounded-md bg-indigo-500/20 text-indigo-400 font-bold text-[10px]">
+                    {ag}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-3 border-t border-slate-800">
+              <button
+                onClick={() => setInspectIncident(null)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold"
+              >
+                Close Inspector
+              </button>
+            </div>
           </div>
         </div>
-
-        <nav className="flex-1 space-y-1">
-          <a href="#" className="flex items-center space-x-3 px-3 py-2.5 rounded-lg bg-indigo-600/10 text-indigo-400 font-medium text-sm">
-            <LayoutDashboard className="w-4 h-4" />
-            <span>Command Center</span>
-          </a>
-          <a href="#" className="flex items-center space-x-3 px-3 py-2.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/50 text-sm">
-            <Users className="w-4 h-4" />
-            <span>User Management</span>
-          </a>
-          <a href="#" className="flex items-center space-x-3 px-3 py-2.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/50 text-sm">
-            <Server className="w-4 h-4" />
-            <span>Agent Orchestration</span>
-          </a>
-          <a href="#" className="flex items-center space-x-3 px-3 py-2.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/50 text-sm">
-            <FileText className="w-4 h-4" />
-            <span>Audit & Compliance</span>
-          </a>
-        </nav>
-
-        <div className="pt-4 border-t border-slate-800">
-          <p className="text-xs text-slate-500">System Operator</p>
-          <p className="text-xs font-semibold text-slate-300">admin@aegis.gov</p>
-        </div>
-      </aside>
-
-      {/* Main Area */}
-      <main className="flex-1 p-8 space-y-6">
-        <div className="flex items-center justify-between pb-6 border-b border-slate-800">
-          <div>
-            <h2 className="text-2xl font-bold text-white">System Command Overview</h2>
-            <p className="text-sm text-slate-400">Phase 1 Monorepo & Autonomous Multi-Agent Infrastructure</p>
-          </div>
-          <div className="flex items-center space-x-3">
-            <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              Cluster Status: Normal
-            </span>
-          </div>
-        </div>
-
-        {/* Status Metrics */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-          <div className="bg-[#111827] border border-slate-800 p-5 rounded-xl">
-            <p className="text-xs text-slate-400 uppercase font-semibold">Active Agents</p>
-            <p className="text-2xl font-bold text-white mt-1">5 / 5</p>
-            <p className="text-xs text-emerald-400 mt-1">All Daemons Synchronized</p>
-          </div>
-          <div className="bg-[#111827] border border-slate-800 p-5 rounded-xl">
-            <p className="text-xs text-slate-400 uppercase font-semibold">Tracked Facilities</p>
-            <p className="text-2xl font-bold text-white mt-1">15 Units</p>
-            <p className="text-xs text-slate-400 mt-1">5 Hosp, 4 Pol, 4 Fire, 2 NDRF</p>
-          </div>
-          <div className="bg-[#111827] border border-slate-800 p-5 rounded-xl">
-            <p className="text-xs text-slate-400 uppercase font-semibold">Emergency Fleets</p>
-            <p className="text-2xl font-bold text-white mt-1">15 Vehicles</p>
-            <p className="text-xs text-blue-400 mt-1">GPS Telemetry Ready</p>
-          </div>
-          <div className="bg-[#111827] border border-slate-800 p-5 rounded-xl">
-            <p className="text-xs text-slate-400 uppercase font-semibold">Security Level</p>
-            <p className="text-2xl font-bold text-white mt-1">Tier 1</p>
-            <p className="text-xs text-purple-400 mt-1">RBAC & 2FA Enforced</p>
-          </div>
-        </div>
-      </main>
+      )}
     </div>
   );
 }
-

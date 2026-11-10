@@ -225,6 +225,10 @@ export class FireAgent extends BaseAgent {
    * Main Handler for Fire Resource Requests
    */
   public async handleResourceRequest(envelope: MessageEnvelope<ResourceRequestPayload>): Promise<void> {
+    if (this.isPaused) {
+      console.warn(`[Fire Agent] Dispatch withheld: Agent is PAUSED by Admin control.`);
+      return;
+    }
     const { incidentId, incidentType, severity, location } = envelope.payload;
     console.log(`[Fire Agent] Analyzing fire apparatus dispatch for ${incidentType} at Incident ${incidentId} (Severity: ${severity})...`);
 

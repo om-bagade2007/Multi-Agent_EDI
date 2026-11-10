@@ -44,6 +44,7 @@ export class DisasterAgent extends BaseAgent {
   private dbAllocateShelter?: (shelterId: string, incidentId: string, count: number) => boolean;
   private dbCreateEvacuationZone?: (zone: EvacuationZone) => boolean;
   private dbLogDecision?: (log: AgentLog) => void;
+  private mobilizedEscalations: Set<string> = new Set();
 
   // Fallback state when run in standalone cluster
   private fallbackTeams: DisasterTeam[] = [
@@ -474,6 +475,10 @@ export class DisasterAgent extends BaseAgent {
    * Internal Event Handler for RESOURCE_REQUEST
    */
   private async handleResourceRequest(envelope: MessageEnvelope<ResourceRequestPayload>): Promise<void> {
+    if (this.isPaused) {
+      console.warn(`[Disaster Agent] Protocol withheld: Agent is PAUSED by Admin control.`);
+      return;
+    }
     const { incidentId, location, severity, incidentType } = envelope.payload;
     console.log(`[Disaster Agent] *** DISASTER PROTOCOL ACTIVATED *** for Incident ${incidentId} (${incidentType}, Severity: ${severity})`);
 
@@ -531,10 +536,15 @@ export class DisasterAgent extends BaseAgent {
    * Internal Event Handler for ESCALATION
    */
   private async handleEscalationAlert(envelope: MessageEnvelope<any>): Promise<void> {
-    console.warn(`[Disaster Agent] Escalation alert received from ${envelope.sender} for correlation ${envelope.correlationId}. Mobilizing emergency disaster contingency.`);
+    const incidentId = envelope.correlationId || `escalated-${Date.now()}`;
+    if (this.mobilizedEscalations.has(incidentId)) {
+      return;
+    }
+    this.mobilizedEscalations.add(incidentId);
+
+    console.warn(`[Disaster Agent] Escalation alert received from ${envelope.sender} for correlation ${incidentId}. Mobilizing emergency disaster contingency.`);
     
     // Auto-mobilize SDRF Quick Response if not already engaged
-    const incidentId = envelope.correlationId || `escalated-${Date.now()}`;
     await this.planDisasterResponse(
       incidentId,
       'MASS_CASUALTY',

@@ -1,0 +1,320 @@
+const API_BASE = (import.meta as any).env?.VITE_API_URL || 'http://localhost:4000/api';
+
+export const api = {
+  // Command Center & Metrics
+  async getMetrics() {
+    const res = await fetch(`${API_BASE}/admin/metrics`);
+    if (!res.ok) throw new Error('Failed to fetch metrics');
+    return res.json();
+  },
+
+  async getIncidents() {
+    const res = await fetch(`${API_BASE}/incidents`);
+    if (!res.ok) throw new Error('Failed to fetch incidents');
+    return res.json();
+  },
+
+  async getReviewQueue() {
+    const res = await fetch(`${API_BASE}/incidents/review-queue`);
+    if (!res.ok) throw new Error('Failed to fetch review queue');
+    return res.json();
+  },
+
+  async reviewIncident(id: string, action: 'APPROVE' | 'REJECT', notes?: string) {
+    const res = await fetch(`${API_BASE}/incidents/${id}/review`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, notes, operatorId: 'admin@aegis.gov' }),
+    });
+    if (!res.ok) throw new Error('Failed to review incident');
+    return res.json();
+  },
+
+  async mergeDuplicateIncident(id: string, targetIncidentId: string) {
+    const res = await fetch(`${API_BASE}/admin/incidents/${id}/merge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetIncidentId, operator: 'admin@aegis.gov' }),
+    });
+    if (!res.ok) throw new Error('Failed to merge incident');
+    return res.json();
+  },
+
+  async forceEscalateIncident(id: string, notes?: string) {
+    const res = await fetch(`${API_BASE}/admin/incidents/${id}/force-escalate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ notes, operator: 'admin@aegis.gov' }),
+    });
+    if (!res.ok) throw new Error('Failed to force escalate incident');
+    return res.json();
+  },
+
+  async overrideAllocation(id: string, action: 'CANCEL' | 'REASSIGN' | 'UPDATE_STATUS', data: { newResourceId?: string; newStatus?: string; notes?: string }) {
+    const res = await fetch(`${API_BASE}/admin/allocations/${id}/override`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, ...data, operator: 'admin@aegis.gov' }),
+    });
+    if (!res.ok) throw new Error('Failed to override allocation');
+    return res.json();
+  },
+
+  // Agents Controls
+  async getAgentStatuses() {
+    const res = await fetch(`${API_BASE}/admin/agents/status`);
+    if (!res.ok) throw new Error('Failed to fetch agent statuses');
+    return res.json();
+  },
+
+  async pauseAgent(role: string) {
+    const res = await fetch(`${API_BASE}/admin/agents/${role}/pause`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operator: 'admin@aegis.gov' }),
+    });
+    if (!res.ok) throw new Error(`Failed to pause agent ${role}`);
+    return res.json();
+  },
+
+  async resumeAgent(role: string) {
+    const res = await fetch(`${API_BASE}/admin/agents/${role}/resume`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operator: 'admin@aegis.gov' }),
+    });
+    if (!res.ok) throw new Error(`Failed to resume agent ${role}`);
+    return res.json();
+  },
+
+  // Resources
+  async getHospitals() {
+    const res = await fetch(`${API_BASE}/hospitals`);
+    if (!res.ok) throw new Error('Failed to fetch hospitals');
+    return res.json();
+  },
+
+  async createHospital(data: any) {
+    const res = await fetch(`${API_BASE}/admin/resources/hospitals`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...data, operator: 'admin@aegis.gov' }),
+    });
+    if (!res.ok) throw new Error('Failed to create hospital');
+    return res.json();
+  },
+
+  async updateHospital(id: string, data: any) {
+    const res = await fetch(`${API_BASE}/admin/resources/hospitals/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...data, operator: 'admin@aegis.gov' }),
+    });
+    if (!res.ok) throw new Error('Failed to update hospital');
+    return res.json();
+  },
+
+  async deleteHospital(id: string) {
+    const res = await fetch(`${API_BASE}/admin/resources/hospitals/${id}?operator=admin@aegis.gov`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) throw new Error('Failed to delete hospital');
+    return res.json();
+  },
+
+  async getPoliceStations() {
+    const res = await fetch(`${API_BASE}/police/stations`);
+    if (!res.ok) throw new Error('Failed to fetch police stations');
+    return res.json();
+  },
+
+  async getPoliceUnits() {
+    const res = await fetch(`${API_BASE}/police/units`);
+    if (!res.ok) throw new Error('Failed to fetch police units');
+    return res.json();
+  },
+
+  async createPoliceStation(data: any) {
+    const res = await fetch(`${API_BASE}/admin/resources/police-stations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...data, operator: 'admin@aegis.gov' }),
+    });
+    if (!res.ok) throw new Error('Failed to create police station');
+    return res.json();
+  },
+
+  async createPoliceUnit(data: any) {
+    const res = await fetch(`${API_BASE}/admin/resources/police-units`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...data, operator: 'admin@aegis.gov' }),
+    });
+    if (!res.ok) throw new Error('Failed to create police unit');
+    return res.json();
+  },
+
+  async getFireStations() {
+    const res = await fetch(`${API_BASE}/fire/stations`);
+    if (!res.ok) throw new Error('Failed to fetch fire stations');
+    return res.json();
+  },
+
+  async getFireTrucks() {
+    const res = await fetch(`${API_BASE}/fire/trucks`);
+    if (!res.ok) throw new Error('Failed to fetch fire trucks');
+    return res.json();
+  },
+
+  async createFireStation(data: any) {
+    const res = await fetch(`${API_BASE}/admin/resources/fire-stations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...data, operator: 'admin@aegis.gov' }),
+    });
+    if (!res.ok) throw new Error('Failed to create fire station');
+    return res.json();
+  },
+
+  async createFireTruck(data: any) {
+    const res = await fetch(`${API_BASE}/admin/resources/fire-trucks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...data, operator: 'admin@aegis.gov' }),
+    });
+    if (!res.ok) throw new Error('Failed to create fire truck');
+    return res.json();
+  },
+
+  async getDisasterTeams() {
+    const res = await fetch(`${API_BASE}/disaster/teams`);
+    if (!res.ok) throw new Error('Failed to fetch disaster teams');
+    return res.json();
+  },
+
+  async getShelters() {
+    const res = await fetch(`${API_BASE}/disaster/shelters`);
+    if (!res.ok) throw new Error('Failed to fetch shelters');
+    return res.json();
+  },
+
+  // Users
+  async getUsers() {
+    const res = await fetch(`${API_BASE}/admin/users`);
+    if (!res.ok) throw new Error('Failed to fetch users');
+    return res.json();
+  },
+
+  async createUser(data: any) {
+    const res = await fetch(`${API_BASE}/admin/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...data, operator: 'admin@aegis.gov' }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to create user');
+    }
+    return res.json();
+  },
+
+  async updateUser(id: string, data: any) {
+    const res = await fetch(`${API_BASE}/admin/users/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...data, operator: 'admin@aegis.gov' }),
+    });
+    if (!res.ok) throw new Error('Failed to update user');
+    return res.json();
+  },
+
+  async resetPassword(id: string, newPassword: string) {
+    const res = await fetch(`${API_BASE}/admin/users/${id}/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ newPassword, operator: 'admin@aegis.gov' }),
+    });
+    if (!res.ok) throw new Error('Failed to reset password');
+    return res.json();
+  },
+
+  async forceLogout(id: string) {
+    const res = await fetch(`${API_BASE}/admin/users/${id}/force-logout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operator: 'admin@aegis.gov' }),
+    });
+    if (!res.ok) throw new Error('Failed to force logout');
+    return res.json();
+  },
+
+  async deleteUser(id: string) {
+    const res = await fetch(`${API_BASE}/admin/users/${id}?operator=admin@aegis.gov`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) throw new Error('Failed to deactivate user');
+    return res.json();
+  },
+
+  // Audit Logs
+  async getAuditLogs(params?: { search?: string; action?: string; status?: string; limit?: number }) {
+    const searchParams = new URLSearchParams();
+    if (params?.search) searchParams.set('search', params.search);
+    if (params?.action) searchParams.set('action', params.action);
+    if (params?.status) searchParams.set('status', params.status);
+    if (params?.limit) searchParams.set('limit', String(params.limit));
+
+    const res = await fetch(`${API_BASE}/admin/audit-logs?${searchParams.toString()}`);
+    if (!res.ok) throw new Error('Failed to fetch audit logs');
+    return res.json();
+  },
+
+  async getAgentLogs() {
+    const res = await fetch(`${API_BASE}/logs/agent-activity?limit=50`);
+    if (!res.ok) throw new Error('Failed to fetch agent logs');
+    return res.json();
+  },
+
+  getAuditExportUrl() {
+    return `${API_BASE}/admin/audit-logs/export`;
+  },
+
+  // Reports
+  async getReport(timeframe: 'daily' | 'weekly' | 'monthly') {
+    const res = await fetch(`${API_BASE}/admin/reports?timeframe=${timeframe}`);
+    if (!res.ok) throw new Error('Failed to fetch report');
+    return res.json();
+  },
+
+  // Broadcasts
+  async getBroadcasts() {
+    const res = await fetch(`${API_BASE}/admin/broadcasts`);
+    if (!res.ok) throw new Error('Failed to fetch broadcasts');
+    return res.json();
+  },
+
+  async sendBroadcast(data: {
+    title: string;
+    message: string;
+    severity: 'CRITICAL' | 'WARNING' | 'INFO';
+    targetArea?: string;
+    latitude?: number;
+    longitude?: number;
+    radiusMeters?: number;
+  }) {
+    const res = await fetch(`${API_BASE}/admin/broadcasts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...data, operator: 'admin@aegis.gov' }),
+    });
+    if (!res.ok) throw new Error('Failed to send broadcast');
+    return res.json();
+  },
+
+  // System Health
+  async getSystemHealth() {
+    const res = await fetch(`${API_BASE}/admin/system-health`);
+    if (!res.ok) throw new Error('Failed to fetch system health');
+    return res.json();
+  },
+};

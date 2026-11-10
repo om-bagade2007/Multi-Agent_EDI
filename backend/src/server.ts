@@ -10,6 +10,7 @@ import { hospitalService } from './services/hospitalService.js';
 import { dispatchService } from './services/dispatchService.js';
 import { disasterService } from './services/disasterService.js';
 import { responderService } from './services/responderService.js';
+import { adminService } from './services/adminService.js';
 import { AgentClusterManager } from '../../agents/src/index.js';
 
 export function createApp() {
@@ -766,6 +767,314 @@ export function createApp() {
 
       await responderService.updateResponderGps(unitId, unitKind || 'AMBULANCE', Number(latitude), Number(longitude), heading, speedKmh);
       return res.json({ message: 'Responder GPS telemetry broadcast successfully' });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ===========================================================================
+  // PHASE 8: ADMIN WEBSITE PORTAL & SYSTEM CONTROL ENDPOINTS
+  // ===========================================================================
+
+  // 1. Command Center Metrics & KPIs
+  app.get('/api/admin/metrics', (_req: Request, res: Response) => {
+    try {
+      const metrics = adminService.getCommandCenterMetrics();
+      return res.json(metrics);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 2. 5-Agent Status & Controls (Pause / Resume)
+  app.get('/api/admin/agents/status', (_req: Request, res: Response) => {
+    try {
+      const statuses = adminService.getAgentStatuses();
+      return res.json(statuses);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/admin/agents/:role/pause', (req: Request, res: Response) => {
+    try {
+      const role = req.params.role.toUpperCase() as any;
+      const operator = req.body.operator || 'admin@aegis.gov';
+      const result = adminService.setAgentPauseState(role, true, operator);
+      return res.json({ message: `Agent ${role} has been PAUSED`, ...result });
+    } catch (err: any) {
+      return res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/admin/agents/:role/resume', (req: Request, res: Response) => {
+    try {
+      const role = req.params.role.toUpperCase() as any;
+      const operator = req.body.operator || 'admin@aegis.gov';
+      const result = adminService.setAgentPauseState(role, false, operator);
+      return res.json({ message: `Agent ${role} has been RESUMED`, ...result });
+    } catch (err: any) {
+      return res.status(400).json({ error: err.message });
+    }
+  });
+
+  // 3. Incident Controls: Force Escalation & Duplicate Merging
+  app.post('/api/admin/incidents/:id/force-escalate', (req: Request, res: Response) => {
+    try {
+      const { notes, operator } = req.body;
+      const escalated = adminService.forceEscalateToDisaster(req.params.id, notes, operator);
+      if (!escalated) {
+        return res.status(404).json({ error: `Incident ${req.params.id} not found` });
+      }
+      return res.json({ message: 'Incident escalated to Disaster Agent', incident: escalated });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/admin/incidents/:id/merge', (req: Request, res: Response) => {
+    try {
+      const { targetIncidentId, operator } = req.body;
+      if (!targetIncidentId) {
+        return res.status(400).json({ error: 'targetIncidentId is required' });
+      }
+      const merged = adminService.mergeDuplicateIncidents(req.params.id, targetIncidentId, operator);
+      if (!merged) {
+        return res.status(404).json({ error: 'Incident or target incident not found' });
+      }
+      return res.json({ message: 'Incident merged as duplicate', incident: merged });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 4. Allocation Override
+  app.post('/api/admin/allocations/:id/override', (req: Request, res: Response) => {
+    try {
+      const { action, newResourceId, newStatus, notes, operator } = req.body;
+      if (!action || !['CANCEL', 'REASSIGN', 'UPDATE_STATUS'].includes(action)) {
+        return res.status(400).json({ error: 'Valid action (CANCEL, REASSIGN, UPDATE_STATUS) is required' });
+      }
+      const updated = adminService.overrideAllocation(
+        req.params.id,
+        action,
+        { newResourceId, newStatus, notes },
+        operator
+      );
+      if (!updated) {
+        return res.status(404).json({ error: `Allocation ${req.params.id} not found` });
+      }
+      return res.json({ message: `Allocation overridden with action ${action}`, allocation: updated });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 5. Resource Management CRUD
+  // Hospitals
+  app.post('/api/admin/resources/hospitals', (req: Request, res: Response) => {
+    try {
+      const created = adminService.createHospital(req.body, req.body.operator);
+      return res.status(201).json(created);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.put('/api/admin/resources/hospitals/:id', (req: Request, res: Response) => {
+    try {
+      const updated = adminService.updateHospital(req.params.id, req.body, req.body.operator);
+      if (!updated) return res.status(404).json({ error: 'Hospital not found' });
+      return res.json(updated);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.delete('/api/admin/resources/hospitals/:id', (req: Request, res: Response) => {
+    try {
+      const ok = adminService.deleteHospital(req.params.id, (req.query.operator as string) || undefined);
+      if (!ok) return res.status(404).json({ error: 'Hospital not found' });
+      return res.json({ message: 'Hospital deactivated successfully' });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Police Stations & Units
+  app.post('/api/admin/resources/police-stations', (req: Request, res: Response) => {
+    try {
+      const created = adminService.createPoliceStation(req.body, req.body.operator);
+      return res.status(201).json(created);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/admin/resources/police-units', (req: Request, res: Response) => {
+    try {
+      const created = adminService.createPoliceUnit(req.body, req.body.operator);
+      return res.status(201).json(created);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Fire Stations & Apparatus
+  app.post('/api/admin/resources/fire-stations', (req: Request, res: Response) => {
+    try {
+      const created = adminService.createFireStation(req.body, req.body.operator);
+      return res.status(201).json(created);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/admin/resources/fire-trucks', (req: Request, res: Response) => {
+    try {
+      const created = adminService.createFireTruck(req.body, req.body.operator);
+      return res.status(201).json(created);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 6. User Management
+  app.get('/api/admin/users', (_req: Request, res: Response) => {
+    try {
+      const users = adminService.getAllUsers();
+      return res.json(users);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/admin/users', async (req: Request, res: Response) => {
+    try {
+      const { email, password, fullName, phone, role, organizationId, operator } = req.body;
+      if (!email || !password || !fullName || !role) {
+        return res.status(400).json({ error: 'email, password, fullName, and role are required' });
+      }
+      const user = await adminService.createUser({ email, password, fullName, phone: phone || '', role, organizationId }, operator);
+      return res.status(201).json(user);
+    } catch (err: any) {
+      return res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.put('/api/admin/users/:id', (req: Request, res: Response) => {
+    try {
+      const updated = adminService.updateUser(req.params.id, req.body, req.body.operator);
+      if (!updated) return res.status(404).json({ error: 'User not found' });
+      return res.json(updated);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/admin/users/:id/reset-password', async (req: Request, res: Response) => {
+    try {
+      const { newPassword, operator } = req.body;
+      if (!newPassword) return res.status(400).json({ error: 'newPassword is required' });
+      const ok = await adminService.resetUserPassword(req.params.id, newPassword, operator);
+      if (!ok) return res.status(404).json({ error: 'User not found' });
+      return res.json({ message: 'Password reset successfully' });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/admin/users/:id/force-logout', (req: Request, res: Response) => {
+    try {
+      const ok = adminService.forceUserLogout(req.params.id, req.body.operator);
+      if (!ok) return res.status(404).json({ error: 'User not found' });
+      return res.json({ message: 'User session terminated' });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.delete('/api/admin/users/:id', (req: Request, res: Response) => {
+    try {
+      const ok = adminService.toggleUserActive(req.params.id, false, (req.query.operator as string) || undefined);
+      if (!ok) return res.status(404).json({ error: 'User not found' });
+      return res.json({ message: 'User account deactivated' });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 7. Audit Logs & Agent Activity Search
+  app.get('/api/admin/audit-logs', (req: Request, res: Response) => {
+    try {
+      const { search, action, userRole, status, limit, offset } = req.query;
+      const result = adminService.getAuditLogs({
+        search: search as string,
+        action: action as string,
+        userRole: userRole as string,
+        status: status as string,
+        limit: limit ? Number(limit) : 50,
+        offset: offset ? Number(offset) : 0,
+      });
+      return res.json(result);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/admin/audit-logs/export', (_req: Request, res: Response) => {
+    try {
+      const csv = adminService.exportAuditLogsCSV();
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', 'attachment; filename="aegis-audit-logs.csv"');
+      return res.send(csv);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 8. Reports & Aggregated Analytics
+  app.get('/api/admin/reports', (req: Request, res: Response) => {
+    try {
+      const timeframe = (req.query.timeframe as any) || 'daily';
+      const report = adminService.getAggregatedReport(timeframe);
+      return res.json(report);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 9. Emergency Broadcast Alerts
+  app.post('/api/admin/broadcasts', (req: Request, res: Response) => {
+    try {
+      const { title, message, severity, targetArea, latitude, longitude, radiusMeters, operator } = req.body;
+      if (!title || !message) {
+        return res.status(400).json({ error: 'title and message are required' });
+      }
+      const record = adminService.sendBroadcastAlert(
+        { title, message, severity: severity || 'WARNING', targetArea, latitude, longitude, radiusMeters },
+        operator
+      );
+      return res.status(201).json(record);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/admin/broadcasts', (_req: Request, res: Response) => {
+    try {
+      const broadcasts = adminService.getBroadcastAlerts();
+      return res.json(broadcasts);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 10. System Health & Infrastructure Diagnostics
+  app.get('/api/admin/system-health', (_req: Request, res: Response) => {
+    try {
+      const health = adminService.getSystemHealth();
+      return res.json(health);
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }

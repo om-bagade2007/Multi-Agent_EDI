@@ -57,6 +57,12 @@ export class SocketService {
     }
     return this.io;
   }
+
+  public broadcast(event: string, data: any): void {
+    if (this.io) {
+      this.io.emit(event, data);
+    }
+  }
 }
 
 export const socketService = new SocketService();
