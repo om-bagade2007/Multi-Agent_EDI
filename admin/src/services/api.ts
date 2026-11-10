@@ -1,4 +1,5 @@
-const API_BASE = (import.meta as any).env?.VITE_API_URL || 'http://localhost:4000/api';
+const rawBase = (import.meta as any).env?.VITE_API_URL || 'http://localhost:5000';
+const API_BASE = rawBase.endsWith('/api') ? rawBase : `${rawBase.replace(/\/+$/, '')}/api`;
 
 export const api = {
   // Command Center & Metrics

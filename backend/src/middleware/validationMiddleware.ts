@@ -260,3 +260,4 @@ export const ProxyRoutingQuerySchema = z.object({
 export const ProxyGeocodeQuerySchema = z.object({
   query: z.string().min(2).max(200),
 });
+

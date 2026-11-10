@@ -104,7 +104,8 @@ export default function App() {
     fetchCoreData();
 
     // Setup Socket.IO subscription
-    const socket = io('http://localhost:4000', {
+    const wsUrl = (import.meta as any).env?.VITE_WS_URL || 'http://localhost:5000';
+    const socket = io(wsUrl, {
       transports: ['websocket', 'polling'],
       reconnectionAttempts: 5,
     });

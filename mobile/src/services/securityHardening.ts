@@ -138,3 +138,4 @@ class MobileSecurityHardeningService {
 }
 
 export const securityHardening = new MobileSecurityHardeningService();
+

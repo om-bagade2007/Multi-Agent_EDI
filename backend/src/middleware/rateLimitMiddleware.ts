@@ -165,3 +165,4 @@ export async function verifyCaptcha(
     return { valid: false, reason: `CAPTCHA verification error: ${err.message}` };
   }
 }
+
