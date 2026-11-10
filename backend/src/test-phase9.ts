@@ -23,6 +23,7 @@ import { authService, generateTotpCode } from './services/authService.js';
 import { socketService } from './services/socketService.js';
 import { createApp } from './server.js';
 import { config } from './config/index.js';
+import { loginRateLimiter } from './middleware/rateLimitMiddleware.js';
 
 let passed = 0;
 let total = 0;
@@ -128,6 +129,7 @@ async function runPhase9Tests() {
 
     // Reset lockout for subsequent tests
     db.run('UPDATE users SET failed_login_attempts = 0, lockout_until = NULL WHERE email = ?', [targetEmail]);
+    loginRateLimiter.clearAll();
 
     // -------------------------------------------------------------------------
     // TEST 3: Admin Mandatory 2FA & RFC 6238 TOTP Flow
@@ -221,6 +223,7 @@ async function runPhase9Tests() {
     check('2FA verified and enabled for staff account', verify2FaRes.status === 200);
 
     // 3. Subsequent staff login now requires 2FA
+    loginRateLimiter.clearAll();
     const staff2FaLogin = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -284,6 +287,7 @@ async function runPhase9Tests() {
     check('Token reuse revoked all active sessions for the compromised user', reRotatedCheck.status === 401);
 
     // Re-login Admin for further tests
+    loginRateLimiter.clearAll();
     const reAdminRes = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -326,6 +330,7 @@ async function runPhase9Tests() {
     check('Access token revoked immediately across all devices', postLogoutCheck.status === 401);
 
     // Login Admin again for RBAC tests
+    loginRateLimiter.clearAll();
     const reLoginAdm = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

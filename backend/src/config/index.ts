@@ -37,6 +37,23 @@ export const config = {
     adminIpAllowlist: (process.env.ADMIN_IP_ALLOWLIST || '*').split(',').map((s) => s.trim()),
     lockoutMaxAttempts: parseInt(process.env.LOCKOUT_MAX_ATTEMPTS || '5', 10),
     lockoutDurationMinutes: parseInt(process.env.LOCKOUT_DURATION_MINUTES || '15', 10),
+    enforceHttps: process.env.ENFORCE_HTTPS === 'true',
+    captchaSecret: process.env.CAPTCHA_SECRET_KEY || 'test-dev-captcha-secret-key-aegis',
+    captchaEnabled: process.env.CAPTCHA_ENABLED === 'true',
+    rateLimits: {
+      incidentWindowMs: parseInt(process.env.RATE_LIMIT_INCIDENT_WINDOW_MS || '60000', 10), // 1 min
+      incidentMax: parseInt(process.env.RATE_LIMIT_INCIDENT_MAX || '5', 10), // 5 reports/min
+      loginWindowMs: parseInt(process.env.RATE_LIMIT_LOGIN_WINDOW_MS || '900000', 10), // 15 min
+      loginMax: parseInt(process.env.RATE_LIMIT_LOGIN_MAX || '10', 10), // 10 attempts/15 min
+      passwordResetWindowMs: parseInt(process.env.RATE_LIMIT_PW_RESET_WINDOW_MS || '3600000', 10), // 1 hr
+      passwordResetMax: parseInt(process.env.RATE_LIMIT_PW_RESET_MAX || '3', 10), // 3 resets/hr
+      apiWindowMs: parseInt(process.env.RATE_LIMIT_API_WINDOW_MS || '60000', 10), // 1 min
+      apiMax: parseInt(process.env.RATE_LIMIT_API_MAX || '120', 10), // 120 req/min
+    },
+    proxy: {
+      mapsApiKey: process.env.MAPS_API_KEY || 'mock-server-side-maps-key-aegis',
+      routingApiKey: process.env.OPEN_ROUTE_SERVICE_API_KEY || 'mock-server-side-ors-key-aegis',
+    },
   },
 
   agentThresholds: {

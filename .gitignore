@@ -51,6 +51,20 @@ Thumbs.db
 *.db-wal
 *.db-shm
 
+# Security, Certificates & Credentials (Phase 10 Hardening)
+*.pem
+*.key
+*.cert
+*.crt
+*.keystore
+*.jks
+*.p12
+*.pfx
+secrets/
+credentials*.json
+firebase-adminsdk*.json
+serviceAccountKey*.json
+
 # Mobile (Expo / React Native)
 .expo/
 web-build/

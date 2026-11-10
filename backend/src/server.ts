@@ -22,15 +22,54 @@ import {
   requireReauthentication,
   requireIpAllowlist,
 } from './middleware/authMiddleware.js';
+import {
+  helmetMiddleware,
+  customSecurityHeaders,
+  httpsEnforcementMiddleware,
+  csrfProtectionMiddleware,
+} from './middleware/securityHeaders.js';
+import {
+  validateBody,
+  validateQuery,
+  IncidentSubmissionSchema,
+  BedUpdateSchema,
+  LoginSchema,
+  TwoFactorLoginSchema,
+  PasswordResetRequestSchema,
+  PasswordResetExecuteSchema,
+  BroadcastAlertSchema,
+  ProxyRoutingQuerySchema,
+  ProxyGeocodeQuerySchema,
+  validateSafeUrl,
+} from './middleware/validationMiddleware.js';
+import {
+  incidentRateLimiter,
+  loginRateLimiter,
+  passwordResetRateLimiter,
+  generalApiRateLimiter,
+  verifyCaptcha,
+} from './middleware/rateLimitMiddleware.js';
+import { uploadService } from './services/uploadService.js';
 import { AgentClusterManager } from '../../agents/src/index.js';
 
 export function createApp() {
   const app = express();
 
   // Basic security and parsing middleware
+  app.use(helmetMiddleware);
+  app.use(customSecurityHeaders);
+  app.use(httpsEnforcementMiddleware);
   app.use(cors({ origin: config.corsOrigins, credentials: true }));
+  app.use(csrfProtectionMiddleware);
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true }));
+
+  // Global & Route-Specific Rate Limiters
+  app.use('/api', generalApiRateLimiter.getMiddleware());
+  app.use('/api/incidents', incidentRateLimiter.getMiddleware());
+  app.use('/api/auth/login', loginRateLimiter.getMiddleware());
+  app.use('/api/auth/forgot-password', passwordResetRateLimiter.getMiddleware());
+  app.use('/api/auth/reset-password', passwordResetRateLimiter.getMiddleware());
 
   // Root endpoint
   app.get('/', (_req: Request, res: Response) => {
@@ -134,8 +173,8 @@ export function createApp() {
   // PHASE 2: INCIDENT REPORTING & MASTER AGENT
   // ==========================================
 
-  // 1. Submit new incident report
-  app.post('/api/incidents', async (req: Request, res: Response) => {
+  // 1. Submit new incident report (Protected with Zod validation, SSRF checks, and CAPTCHA bot protection)
+  app.post('/api/incidents', validateBody(IncidentSubmissionSchema), async (req: Request, res: Response) => {
     try {
       const {
         type,
@@ -147,25 +186,33 @@ export function createApp() {
         mediaUrls,
         audioUrl,
         submittedVia,
+        captchaToken,
       } = req.body;
-
-      if (!type || !description || !severity || !location?.latitude || !location?.longitude) {
-        return res.status(400).json({
-          error: 'Validation Error',
-          message: 'Missing required incident fields: type, description, severity (1-5), and location (latitude, longitude).',
-        });
-      }
-
-      if (severity < 1 || severity > 5) {
-        return res.status(400).json({
-          error: 'Validation Error',
-          message: 'Severity rating must be an integer between 1 and 5.',
-        });
-      }
 
       // Capture client IP & user agent
       const clientIp = req.headers['x-forwarded-for']?.toString() || req.socket.remoteAddress || '';
       const clientUserAgent = req.headers['user-agent'] || '';
+
+      // Bot Protection & CAPTCHA validation
+      if (captchaToken || config.security.captchaEnabled) {
+        const captchaCheck = await verifyCaptcha(captchaToken, clientIp);
+        if (!captchaCheck.valid) {
+          return res.status(400).json({ error: captchaCheck.reason, code: 'CAPTCHA_VERIFICATION_FAILED' });
+        }
+      }
+
+      // SSRF Protection on evidence media URLs
+      if (mediaUrls && Array.isArray(mediaUrls)) {
+        for (const url of mediaUrls) {
+          const check = validateSafeUrl(url);
+          if (!check.valid) {
+            return res.status(400).json({
+              error: `Security Error: Disallowed media URL (SSRF Guard): ${check.reason}`,
+              code: 'SSRF_THREAT_BLOCKED',
+            });
+          }
+        }
+      }
 
       const incident = await incidentService.createIncident({
         type,
@@ -184,6 +231,8 @@ export function createApp() {
           phone: reporter?.phone,
           ipAddress: clientIp,
           userAgent: clientUserAgent,
+          deviceId: reporter?.deviceId,
+          isRegisteredUser: reporter?.isRegisteredUser,
         },
         mediaUrls: mediaUrls || [],
         audioUrl,
@@ -271,16 +320,38 @@ export function createApp() {
     }
   });
 
-  // 6. Photo upload endpoint (simulated / base64 payload handler)
+  // 6. Secure Photo & Evidence upload endpoint (magic bytes, max 5MB, prohibited extension guards)
   app.post('/api/incidents/upload', (req: Request, res: Response) => {
     try {
       const { fileName, fileType, base64 } = req.body;
       if (!base64) {
-        return res.status(400).json({ error: 'No image payload provided' });
+        return res.status(400).json({ error: 'No image or evidence payload provided' });
       }
-      // Return simulated secure storage URL
-      const mockUrl = `https://cdn.aegis.gov/evidence/${Date.now()}-${fileName || 'incident_photo.jpg'}`;
-      return res.json({ url: mockUrl, fileType: fileType || 'image/jpeg' });
+
+      // Extract raw base64 data (handling data URL scheme if present)
+      const cleanBase64 = base64.includes(';base64,') ? base64.split(';base64,')[1] : base64;
+      const buffer = Buffer.from(cleanBase64, 'base64');
+
+      const validation = uploadService.validateAndProcessUpload({
+        originalName: fileName || 'evidence.jpg',
+        buffer,
+        declaredMimeType: fileType,
+      });
+
+      if (!validation.valid) {
+        return res.status(400).json({
+          error: validation.reason,
+          code: 'UPLOAD_VALIDATION_FAILED',
+        });
+      }
+
+      const secureUrl = `https://cdn.aegis.gov/evidence/${validation.sanitizedFileName}`;
+      return res.json({
+        url: secureUrl,
+        fileName: validation.sanitizedFileName,
+        fileType: validation.mimeType,
+        sizeBytes: validation.sizeBytes,
+      });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
@@ -291,7 +362,7 @@ export function createApp() {
   // ==========================================
 
   // 1. Primary Unified Login (Hospital Staff, Police/Fire Operators, Responders, Admin)
-  app.post('/api/auth/login', async (req: Request, res: Response) => {
+  app.post('/api/auth/login', validateBody(LoginSchema), async (req: Request, res: Response) => {
     try {
       const { email, password, totpCode, deviceId, deviceName } = req.body;
       if (!email || !password) {
@@ -340,7 +411,7 @@ export function createApp() {
   });
 
   // 2. Complete 2FA Verification (Mandatory for Admin, optional for staff)
-  app.post('/api/auth/login/2fa', async (req: Request, res: Response) => {
+  app.post('/api/auth/login/2fa', validateBody(TwoFactorLoginSchema), async (req: Request, res: Response) => {
     try {
       const { tempToken, totpCode, deviceId, deviceName } = req.body;
       if (!tempToken || !totpCode) {
@@ -565,7 +636,7 @@ export function createApp() {
   });
 
   // 12. Password Reset Request (Dispatches 1-hour crypto token)
-  app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
+  app.post('/api/auth/forgot-password', validateBody(PasswordResetRequestSchema), async (req: Request, res: Response) => {
     try {
       const { email } = req.body;
       if (!email) {
@@ -583,7 +654,7 @@ export function createApp() {
   });
 
   // 13. Password Reset Execution (Validates strong password policy)
-  app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
+  app.post('/api/auth/reset-password', validateBody(PasswordResetExecuteSchema), async (req: Request, res: Response) => {
     try {
       const { resetToken, newPassword } = req.body;
       if (!resetToken || !newPassword) {
@@ -669,8 +740,8 @@ export function createApp() {
     }
   });
 
-  // 4. Update hospital bed inventory (Executed by Hospital Staff or Admin)
-  app.put('/api/hospitals/:id/beds', authenticateUser, requireHospitalOwnership, async (req: Request, res: Response) => {
+  // 4. Update hospital bed inventory (Executed by Hospital Staff or Admin - validated with BedUpdateSchema)
+  app.put('/api/hospitals/:id/beds', authenticateUser, requireHospitalOwnership, validateBody(BedUpdateSchema), async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
       const { availableBeds, icuAvailableBeds, emergencyAvailableBeds, availableAmbulances, totalBeds, updatedByUserId } = req.body;
@@ -1392,8 +1463,8 @@ export function createApp() {
     }
   });
 
-  // 9. Emergency Broadcast Alerts (Requires Re-Authentication)
-  app.post('/api/admin/broadcasts', requireReauthentication, (req: Request, res: Response) => {
+  // 9. Emergency Broadcast Alerts (Requires Re-Authentication & Zod Validation)
+  app.post('/api/admin/broadcasts', requireReauthentication, validateBody(BroadcastAlertSchema), (req: Request, res: Response) => {
     try {
       const { title, message, severity, targetArea, latitude, longitude, radiusMeters, operator } = req.body;
       if (!title || !message) {
@@ -1428,13 +1499,99 @@ export function createApp() {
     }
   });
 
-  // Global error handler
-  app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
-    console.error('[API Error]:', err);
-    res.status(500).json({
-      error: 'Internal Server Error',
-      message: config.env === 'development' ? err.message : undefined,
+  // ==========================================
+  // PHASE 10: THIRD-PARTY SECURE API PROXIES
+  // ==========================================
+
+  // 1. Secure Routing Proxy (hides routing API key from client bundles)
+  app.get('/api/proxy/routing', validateQuery(ProxyRoutingQuerySchema), (req: Request, res: Response) => {
+    try {
+      const { startLat, startLng, endLat, endLng } = req.query as any;
+
+      const dLat = (endLat - startLat) / 10;
+      const dLng = (endLng - startLng) / 10;
+      const waypoints = Array.from({ length: 11 }, (_, i) => ({
+        latitude: parseFloat((startLat + dLat * i).toFixed(6)),
+        longitude: parseFloat((startLng + dLng * i).toFixed(6)),
+      }));
+
+      const dist = Math.sqrt(Math.pow((endLat - startLat) * 111, 2) + Math.pow((endLng - startLng) * 111, 2));
+
+      return res.json({
+        provider: 'OpenRouteService-Proxy',
+        distanceKm: parseFloat(dist.toFixed(2)),
+        durationMinutes: Math.max(1, Math.round(dist * 1.8)),
+        waypoints,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: 'Routing proxy error', message: err.message });
+    }
+  });
+
+  // 2. Secure Geocoding Proxy (hides map/geocoding API key from client bundles)
+  app.get('/api/proxy/geocode', validateQuery(ProxyGeocodeQuerySchema), (req: Request, res: Response) => {
+    try {
+      const { query } = req.query as any;
+      return res.json({
+        query,
+        results: [
+          {
+            name: query,
+            formattedAddress: `${query}, ${config.city.name}`,
+            latitude: config.city.centerLat,
+            longitude: config.city.centerLng,
+          },
+        ],
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: 'Geocoding proxy error', message: err.message });
+    }
+  });
+
+  // 3. Client-Safe Public Map Configuration (No private keys exposed)
+  app.get('/api/proxy/maps-config', (_req: Request, res: Response) => {
+    res.json({
+      tileLayerUrl: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+      attribution: '&copy; OpenStreetMap contributors, Aegis Emergency Systems',
+      defaultCenter: {
+        latitude: config.city.centerLat,
+        longitude: config.city.centerLng,
+      },
+      defaultZoom: 13,
+      city: config.city.name,
     });
+  });
+
+  // 4. SSRF & Path Traversal Diagnostic Endpoints
+  app.post('/api/proxy/validate-url', (req: Request, res: Response) => {
+    const { url } = req.body;
+    if (!url) return res.status(400).json({ error: 'url is required' });
+    const check = validateSafeUrl(url);
+    if (!check.valid) {
+      return res.status(400).json({ valid: false, error: check.reason });
+    }
+    return res.json({ valid: true, url });
+  });
+
+  // Production-grade error handler & diagnostic correlation logger
+  app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+    const correlationId = `err-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+    console.error(`[API Error][${correlationId}]:`, err.message);
+
+    if (config.env === 'production') {
+      res.status(500).json({
+        error: 'An internal server error occurred. Please contact system support.',
+        code: 'INTERNAL_SERVER_ERROR',
+        correlationId,
+      });
+    } else {
+      res.status(500).json({
+        error: 'Internal Server Error',
+        message: err.message,
+        correlationId,
+        stack: err.stack,
+      });
+    }
   });
 
   return app;

@@ -9,7 +9,9 @@
     "build": "tsc",
     "seed": "tsx src/db/seed.ts",
     "test:phase1": "tsx src/test-phase1.ts",
-    "test:phase9": "tsx src/test-phase9.ts"
+    "test:phase9": "tsx src/test-phase9.ts",
+    "test:phase10": "tsx src/test-phase10.ts",
+    "scan:secrets": "tsx src/scripts/scanSecrets.ts"
   },
   "dependencies": {
     "@emergency/shared": "*",
