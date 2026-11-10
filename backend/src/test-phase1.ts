@@ -15,7 +15,7 @@ import {
   JSON_SCHEMAS,
 } from '@emergency/shared';
 import { eventBus } from './services/eventBus.js';
-import { AgentClusterManager } from '../../agents/src/index.js';
+import { AgentClusterManager } from '@emergency/agents';
 
 let passedChecks = 0;
 let totalChecks = 0;

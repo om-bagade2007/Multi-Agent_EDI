@@ -4,8 +4,7 @@ import { db } from './db/index.js';
 import { eventBus } from './services/eventBus.js';
 import { incidentService } from './services/incidentService.js';
 import { disasterService } from './services/disasterService.js';
-import { DisasterAgent } from '../../agents/src/disaster/DisasterAgent.js';
-import { MasterCoordinatorAgent } from '../../agents/src/master/MasterCoordinatorAgent.js';
+import { DisasterAgent, MasterCoordinatorAgent } from '@emergency/agents';
 import {
   AgentEventType,
   Incident,

@@ -8,8 +8,7 @@ import {
   Allocation,
   AgentRole,
 } from '@emergency/shared';
-import { PoliceAgent } from '../../../agents/src/police/PoliceAgent.js';
-import { FireAgent } from '../../../agents/src/fire/FireAgent.js';
+import { PoliceAgent, FireAgent } from '@emergency/agents';
 
 export class DispatchService {
   private policeAgent: PoliceAgent;

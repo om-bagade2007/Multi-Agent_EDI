@@ -171,3 +171,4 @@ npm run scan:secrets   # Scans all files: 0 exposed secrets
 - [**System Architecture Specification**](docs/ARCHITECTURE.md): Full breakdown of the 5-agent autonomous protocol, finite state machines, and data schemas.
 - [**Security Audit & Penetration Testing Report**](docs/SECURITY_AUDIT_REPORT.md): In-depth OWASP Top 10 (Web) and OWASP Mobile Top 10 compliance audit.
 - [**Production Security Checklist & Operations Runbook**](docs/SECURITY_CHECKLIST.md): Zero-downtime key rotation playbook, pre-deployment checklist, and incident response protocols.
+

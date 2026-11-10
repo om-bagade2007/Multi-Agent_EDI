@@ -8,7 +8,7 @@ import {
   SeverityRating,
   IncidentType,
 } from '@emergency/shared';
-import { MasterCoordinatorAgent } from '../../../agents/src/master/MasterCoordinatorAgent.js';
+import { MasterCoordinatorAgent } from '@emergency/agents';
 
 import { disasterService } from './disasterService.js';
 

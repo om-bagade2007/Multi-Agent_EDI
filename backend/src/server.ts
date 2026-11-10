@@ -50,7 +50,7 @@ import {
   verifyCaptcha,
 } from './middleware/rateLimitMiddleware.js';
 import { uploadService } from './services/uploadService.js';
-import { AgentClusterManager } from '../../agents/src/index.js';
+import { AgentClusterManager } from '@emergency/agents';
 
 export function createApp() {
   const app = express();

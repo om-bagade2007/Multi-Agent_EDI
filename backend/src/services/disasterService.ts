@@ -10,7 +10,7 @@ import {
   Incident,
   AgentEventType,
 } from '@emergency/shared';
-import { DisasterAgent } from '../../../agents/src/disaster/DisasterAgent.js';
+import { DisasterAgent } from '@emergency/agents';
 
 export class DisasterService {
   private disasterAgent: DisasterAgent;

@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { config } from '../config/index.js';
 import { Hospital, Ambulance, BedCountUpdatedPayload, AgentEventType } from '@emergency/shared';
-import { HospitalAgent } from '../../../agents/src/hospital/HospitalAgent.js';
+import { HospitalAgent } from '@emergency/agents';
 
 export class HospitalService {
   private hospitalAgent: HospitalAgent;
