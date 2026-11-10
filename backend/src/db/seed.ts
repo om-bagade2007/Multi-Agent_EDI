@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import bcrypt from 'bcryptjs';
 import { db } from './index.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -28,14 +29,16 @@ export async function seedDatabase() {
 
   // 4. Insert Users
   console.log(`[SEED] Seeding ${seedData.users.length} users...`);
+  const standardPasswordHash = bcrypt.hashSync('emergency123', 10);
   for (const user of seedData.users) {
+    const passwordHash = standardPasswordHash;
     db.run(
       `INSERT OR REPLACE INTO users (id, email, password_hash, full_name, phone, role, organization_id, is_2fa_enabled)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         user.id,
         user.email,
-        user.passwordHash,
+        passwordHash,
         user.fullName,
         user.phone,
         user.role,

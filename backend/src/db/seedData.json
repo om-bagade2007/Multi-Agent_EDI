@@ -114,6 +114,26 @@
       "role": "DISASTER_COORDINATOR",
       "is2FAEnabled": false,
       "organizationId": "disaster-001"
+    },
+    {
+      "id": "u-resp-001",
+      "email": "responder.medic1@aegis.gov",
+      "passwordHash": "$2a$10$wT8K8C59gG6Yy.Q0i1uH4Oh6yYxTeqq.qB0bZ9lCsm0XmD2Z3O74O",
+      "fullName": "Paramedic Ravi Kulkarni",
+      "phone": "+91-9800000006",
+      "role": "RESPONDER",
+      "is2FAEnabled": false,
+      "organizationId": "MEDIC-101"
+    },
+    {
+      "id": "u-citizen-001",
+      "email": "citizen.user@aegis.gov",
+      "passwordHash": "$2a$10$wT8K8C59gG6Yy.Q0i1uH4Oh6yYxTeqq.qB0bZ9lCsm0XmD2Z3O74O",
+      "fullName": "Priya Sharma (Citizen)",
+      "phone": "+91-9800000007",
+      "role": "CITIZEN",
+      "is2FAEnabled": false,
+      "organizationId": null
     }
   ],
   "hospitals": [

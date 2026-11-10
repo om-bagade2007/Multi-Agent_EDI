@@ -139,3 +139,4 @@ export function Sidebar({ currentTab, onSelectTab, activeIncidentsCount, reviewQ
     </aside>
   );
 }
+

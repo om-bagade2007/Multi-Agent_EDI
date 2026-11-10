@@ -8,7 +8,8 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "seed": "tsx src/db/seed.ts",
-    "test:phase1": "tsx src/test-phase1.ts"
+    "test:phase1": "tsx src/test-phase1.ts",
+    "test:phase9": "tsx src/test-phase9.ts"
   },
   "dependencies": {
     "@emergency/shared": "*",

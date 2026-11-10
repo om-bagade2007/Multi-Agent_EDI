@@ -11,6 +11,17 @@ import { dispatchService } from './services/dispatchService.js';
 import { disasterService } from './services/disasterService.js';
 import { responderService } from './services/responderService.js';
 import { adminService } from './services/adminService.js';
+import { authService } from './services/authService.js';
+import {
+  authenticateUser,
+  optionalAuthenticateUser,
+  authorizeRoles,
+  requireAdmin,
+  requireHospitalOwnership,
+  requireResponderOwnership,
+  requireReauthentication,
+  requireIpAllowlist,
+} from './middleware/authMiddleware.js';
 import { AgentClusterManager } from '../../agents/src/index.js';
 
 export function createApp() {
@@ -201,8 +212,8 @@ export function createApp() {
     }
   });
 
-  // 3. Get suspicious incidents awaiting manual review
-  app.get('/api/incidents/review-queue', (_req: Request, res: Response) => {
+  // 3. Get suspicious incidents awaiting manual review (Admin only)
+  app.get('/api/incidents/review-queue', authenticateUser, requireAdmin, (_req: Request, res: Response) => {
     try {
       const reviewQueue = incidentService.getReviewQueue();
       res.json({
@@ -214,8 +225,8 @@ export function createApp() {
     }
   });
 
-  // 4. Operator manual review action (Approve or Reject suspicious report)
-  app.post('/api/incidents/:id/review', async (req: Request, res: Response) => {
+  // 4. Operator manual review action (Approve or Reject suspicious report - Admin only)
+  app.post('/api/incidents/:id/review', authenticateUser, requireAdmin, async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
       const { action, notes, operatorId } = req.body;
@@ -272,6 +283,330 @@ export function createApp() {
       return res.json({ url: mockUrl, fileType: fileType || 'image/jpeg' });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ==========================================
+  // PHASE 9: AUTHENTICATION & SECURITY ENDPOINTS
+  // ==========================================
+
+  // 1. Primary Unified Login (Hospital Staff, Police/Fire Operators, Responders, Admin)
+  app.post('/api/auth/login', async (req: Request, res: Response) => {
+    try {
+      const { email, password, totpCode, deviceId, deviceName } = req.body;
+      if (!email || !password) {
+        return res.status(400).json({ error: 'Email and password are required' });
+      }
+
+      const clientIp =
+        (req.headers['x-forwarded-for'] as string)?.split(',')[0].trim() ||
+        req.socket.remoteAddress ||
+        req.ip ||
+        '127.0.0.1';
+      const userAgent = req.headers['user-agent'] || 'Aegis-Web/1.0';
+
+      const result = await authService.login(email, password, {
+        totpCode,
+        deviceId,
+        deviceName,
+        ipAddress: clientIp,
+        userAgent,
+      });
+
+      if (result.require2FA) {
+        return res.status(200).json(result);
+      }
+
+      // Set httpOnly, Secure, SameSite=Strict cookies for Web
+      res.cookie('accessToken', result.accessToken, {
+        httpOnly: true,
+        secure: config.env === 'production',
+        sameSite: 'strict',
+        maxAge: 15 * 60 * 1000, // 15 mins
+      });
+
+      res.cookie('refreshToken', result.refreshToken, {
+        httpOnly: true,
+        secure: config.env === 'production',
+        sameSite: 'strict',
+        maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+      });
+
+      return res.json(result);
+    } catch (err: any) {
+      const statusCode = err.message && err.message.includes('locked') ? 423 : 401;
+      return res.status(statusCode).json({ error: err.message });
+    }
+  });
+
+  // 2. Complete 2FA Verification (Mandatory for Admin, optional for staff)
+  app.post('/api/auth/login/2fa', async (req: Request, res: Response) => {
+    try {
+      const { tempToken, totpCode, deviceId, deviceName } = req.body;
+      if (!tempToken || !totpCode) {
+        return res.status(400).json({ error: 'tempToken and totpCode are required' });
+      }
+
+      const clientIp =
+        (req.headers['x-forwarded-for'] as string)?.split(',')[0].trim() ||
+        req.socket.remoteAddress ||
+        req.ip ||
+        '127.0.0.1';
+      const userAgent = req.headers['user-agent'] || 'Aegis-Web/1.0';
+
+      const result = await authService.complete2FaLogin(tempToken, totpCode, {
+        deviceId,
+        deviceName,
+        ipAddress: clientIp,
+        userAgent,
+      });
+
+      res.cookie('accessToken', result.accessToken, {
+        httpOnly: true,
+        secure: config.env === 'production',
+        sameSite: 'strict',
+        maxAge: 15 * 60 * 1000,
+      });
+
+      res.cookie('refreshToken', result.refreshToken, {
+        httpOnly: true,
+        secure: config.env === 'production',
+        sameSite: 'strict',
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+      });
+
+      return res.json(result);
+    } catch (err: any) {
+      return res.status(401).json({ error: err.message });
+    }
+  });
+
+  // 3. Refresh Access Token (Token Rotation Pipeline)
+  app.post('/api/auth/refresh', async (req: Request, res: Response) => {
+    try {
+      const cookies = authService.parseCookies(req.headers.cookie);
+      const token = cookies.refreshToken || req.body?.refreshToken || (req.headers['x-refresh-token'] as string);
+
+      if (!token) {
+        return res.status(401).json({ error: 'Refresh token required' });
+      }
+
+      const clientIp =
+        (req.headers['x-forwarded-for'] as string)?.split(',')[0].trim() ||
+        req.socket.remoteAddress ||
+        req.ip ||
+        '127.0.0.1';
+      const userAgent = req.headers['user-agent'] || 'Aegis-Web/1.0';
+
+      const rotated = await authService.rotateRefreshToken(token, {
+        ipAddress: clientIp,
+        userAgent,
+      });
+
+      res.cookie('accessToken', rotated.accessToken, {
+        httpOnly: true,
+        secure: config.env === 'production',
+        sameSite: 'strict',
+        maxAge: 15 * 60 * 1000,
+      });
+
+      res.cookie('refreshToken', rotated.refreshToken, {
+        httpOnly: true,
+        secure: config.env === 'production',
+        sameSite: 'strict',
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+      });
+
+      return res.json(rotated);
+    } catch (err: any) {
+      return res.status(401).json({ error: err.message });
+    }
+  });
+
+  // 4. Logout Current Session
+  app.post('/api/auth/logout', (req: Request, res: Response) => {
+    try {
+      const cookies = authService.parseCookies(req.headers.cookie);
+      const token = cookies.refreshToken || req.body?.refreshToken || (req.headers['x-refresh-token'] as string);
+
+      authService.logout(token);
+
+      res.clearCookie('accessToken', {
+        httpOnly: true,
+        secure: config.env === 'production',
+        sameSite: 'strict',
+      });
+      res.clearCookie('refreshToken', {
+        httpOnly: true,
+        secure: config.env === 'production',
+        sameSite: 'strict',
+      });
+
+      return res.json({ message: 'Logged out successfully' });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 5. Remote Logout Everywhere (Revoke All User Sessions)
+  app.post('/api/auth/logout-all', authenticateUser, (req: Request, res: Response) => {
+    try {
+      authService.logoutAll(req.user!.userId);
+
+      res.clearCookie('accessToken', {
+        httpOnly: true,
+        secure: config.env === 'production',
+        sameSite: 'strict',
+      });
+      res.clearCookie('refreshToken', {
+        httpOnly: true,
+        secure: config.env === 'production',
+        sameSite: 'strict',
+      });
+
+      return res.json({ message: 'All active sessions terminated across all devices' });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 6. Device Session List
+  app.get('/api/auth/sessions', authenticateUser, (req: Request, res: Response) => {
+    try {
+      const sessions = authService.getUserSessions(req.user!.userId, req.user!.sessionId);
+      return res.json(sessions);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 7. Revoke Specific Device Session
+  app.post('/api/auth/sessions/:sessionId/revoke', authenticateUser, (req: Request, res: Response) => {
+    try {
+      const { sessionId } = req.params;
+      const revoked = authService.revokeSession(sessionId, req.user!.userId);
+      if (!revoked) {
+        return res.status(404).json({ error: 'Session not found or already revoked' });
+      }
+      return res.json({ message: `Session ${sessionId} revoked successfully` });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 8. Get Current Authenticated Profile & Permissions
+  app.get('/api/auth/me', authenticateUser, (req: Request, res: Response) => {
+    try {
+      const user = db.queryOne('SELECT * FROM users WHERE id = ?', [req.user!.userId]);
+      if (!user) {
+        return res.status(404).json({ error: 'User not found' });
+      }
+
+      const rolePermissions = db.queryOne('SELECT permissions FROM roles WHERE name = ?', [user.role]);
+      const permissions = rolePermissions ? JSON.parse(rolePermissions.permissions || '{}') : {};
+
+      return res.json({
+        user: {
+          id: user.id,
+          email: user.email,
+          fullName: user.full_name,
+          phone: user.phone,
+          role: user.role,
+          organizationId: user.organization_id,
+          is2FAEnabled: Boolean(user.is_2fa_enabled),
+          isActive: Boolean(user.is_active),
+          lastLoginAt: user.last_login_at,
+          createdAt: user.created_at,
+        },
+        permissions,
+        sessionId: req.user!.sessionId,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 9. 2FA Setup (Generate TOTP Secret & Provisioning URI)
+  app.post('/api/auth/2fa/setup', authenticateUser, async (req: Request, res: Response) => {
+    try {
+      const result = await authService.setup2FA(req.user!.userId);
+      return res.json(result);
+    } catch (err: any) {
+      return res.status(400).json({ error: err.message });
+    }
+  });
+
+  // 10. 2FA Enablement (Verify and activate)
+  app.post('/api/auth/2fa/verify', authenticateUser, async (req: Request, res: Response) => {
+    try {
+      const { totpCode } = req.body;
+      if (!totpCode) {
+        return res.status(400).json({ error: 'totpCode is required' });
+      }
+      const verified = await authService.verifyAndEnable2FA(req.user!.userId, totpCode);
+      return res.json({ success: verified, message: 'Two-factor authentication enabled successfully' });
+    } catch (err: any) {
+      return res.status(400).json({ error: err.message });
+    }
+  });
+
+  // 11. 2FA Disable
+  app.post('/api/auth/2fa/disable', authenticateUser, async (req: Request, res: Response) => {
+    try {
+      const { password } = req.body;
+      if (!password) {
+        return res.status(400).json({ error: 'Password verification required to disable 2FA' });
+      }
+      const disabled = await authService.disable2FA(req.user!.userId, password);
+      return res.json({ success: disabled, message: 'Two-factor authentication disabled' });
+    } catch (err: any) {
+      return res.status(400).json({ error: err.message });
+    }
+  });
+
+  // 12. Password Reset Request (Dispatches 1-hour crypto token)
+  app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
+    try {
+      const { email } = req.body;
+      if (!email) {
+        return res.status(400).json({ error: 'Email is required' });
+      }
+      const result = await authService.requestPasswordReset(email);
+      return res.json({
+        message: 'If the email exists, a password reset link has been dispatched.',
+        resetToken: result.resetToken,
+        expiresAt: result.expiresAt,
+      });
+    } catch (err: any) {
+      return res.status(400).json({ error: err.message });
+    }
+  });
+
+  // 13. Password Reset Execution (Validates strong password policy)
+  app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
+    try {
+      const { resetToken, newPassword } = req.body;
+      if (!resetToken || !newPassword) {
+        return res.status(400).json({ error: 'resetToken and newPassword are required' });
+      }
+      const reset = await authService.resetPasswordWithToken(resetToken, newPassword);
+      return res.json({ success: reset, message: 'Password has been reset successfully. Please log in.' });
+    } catch (err: any) {
+      return res.status(400).json({ error: err.message });
+    }
+  });
+
+  // 14. Re-Authentication (Issues 5-minute elevation token for critical actions)
+  app.post('/api/auth/re-authenticate', authenticateUser, async (req: Request, res: Response) => {
+    try {
+      const { password } = req.body;
+      if (!password) {
+        return res.status(400).json({ error: 'Password is required for re-authentication' });
+      }
+      const result = await authService.reauthenticate(req.user!.userId, password);
+      return res.json(result);
+    } catch (err: any) {
+      return res.status(401).json({ error: err.message });
     }
   });
 
@@ -334,8 +669,8 @@ export function createApp() {
     }
   });
 
-  // 4. Update hospital bed inventory (Executed by Hospital Staff)
-  app.put('/api/hospitals/:id/beds', async (req: Request, res: Response) => {
+  // 4. Update hospital bed inventory (Executed by Hospital Staff or Admin)
+  app.put('/api/hospitals/:id/beds', authenticateUser, requireHospitalOwnership, async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
       const { availableBeds, icuAvailableBeds, emergencyAvailableBeds, availableAmbulances, totalBeds, updatedByUserId } = req.body;
@@ -559,7 +894,7 @@ export function createApp() {
         return res.status(404).json({ error: 'One or both incidents could not be found' });
       }
 
-      const record = await disasterService.resolveConflict(incA, incB, resourceKind, resourceId);
+      const record = await disasterService.resolveConflict(incA.incident!, incB.incident!, resourceKind, resourceId);
       return res.json({ message: 'Conflict resolved successfully', resolution: record });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -722,8 +1057,8 @@ export function createApp() {
     }
   });
 
-  // 2. Get active assignment for responder
-  app.get('/api/responder/assignments/:unitId', (req: Request, res: Response) => {
+  // 2. Get active assignment for responder (Requires Responder Ownership or Admin)
+  app.get('/api/responder/assignments/:unitId', authenticateUser, requireResponderOwnership, (req: Request, res: Response) => {
     try {
       const { unitId } = req.params;
       const assignment = responderService.getResponderAssignment(unitId);
@@ -737,44 +1072,57 @@ export function createApp() {
   });
 
   // 3. Update assignment milestone status
-  app.post('/api/responder/assignments/:allocationId/status', async (req: Request, res: Response) => {
-    try {
-      const { allocationId } = req.params;
-      const { status, responderGps } = req.body;
+  app.post(
+    '/api/responder/assignments/:allocationId/status',
+    authenticateUser,
+    authorizeRoles('RESPONDER'),
+    async (req: Request, res: Response) => {
+      try {
+        const { allocationId } = req.params;
+        const { status, responderGps } = req.body;
 
-      if (!status || !['ACCEPTED', 'DECLINED', 'EN_ROUTE', 'ON_SCENE', 'COMPLETED'].includes(status)) {
-        return res.status(400).json({ error: "Invalid status. Must be ACCEPTED, DECLINED, EN_ROUTE, ON_SCENE, or COMPLETED" });
+        if (!status || !['ACCEPTED', 'DECLINED', 'EN_ROUTE', 'ON_SCENE', 'COMPLETED'].includes(status)) {
+          return res.status(400).json({ error: "Invalid status. Must be ACCEPTED, DECLINED, EN_ROUTE, ON_SCENE, or COMPLETED" });
+        }
+
+        const success = await responderService.updateAssignmentStatus(allocationId, status, responderGps);
+        if (!success) {
+          return res.status(404).json({ error: `Allocation ${allocationId} not found` });
+        }
+
+        return res.json({ message: `Assignment status updated to ${status}` });
+      } catch (err: any) {
+        return res.status(500).json({ error: err.message });
       }
-
-      const success = await responderService.updateAssignmentStatus(allocationId, status, responderGps);
-      if (!success) {
-        return res.status(404).json({ error: `Allocation ${allocationId} not found` });
-      }
-
-      return res.json({ message: `Assignment status updated to ${status}` });
-    } catch (err: any) {
-      return res.status(500).json({ error: err.message });
     }
-  });
+  );
 
   // 4. Live responder GPS broadcast
-  app.post('/api/responder/telemetry', async (req: Request, res: Response) => {
-    try {
-      const { unitId, unitKind, latitude, longitude, heading, speedKmh } = req.body;
-      if (!unitId || latitude === undefined || longitude === undefined) {
-        return res.status(400).json({ error: 'unitId, latitude, and longitude are required' });
-      }
+  app.post(
+    '/api/responder/telemetry',
+    authenticateUser,
+    authorizeRoles('RESPONDER'),
+    async (req: Request, res: Response) => {
+      try {
+        const { unitId, unitKind, latitude, longitude, heading, speedKmh } = req.body;
+        if (!unitId || latitude === undefined || longitude === undefined) {
+          return res.status(400).json({ error: 'unitId, latitude, and longitude are required' });
+        }
 
-      await responderService.updateResponderGps(unitId, unitKind || 'AMBULANCE', Number(latitude), Number(longitude), heading, speedKmh);
-      return res.json({ message: 'Responder GPS telemetry broadcast successfully' });
-    } catch (err: any) {
-      return res.status(500).json({ error: err.message });
+        await responderService.updateResponderGps(unitId, unitKind || 'AMBULANCE', Number(latitude), Number(longitude), heading, speedKmh);
+        return res.json({ message: 'Responder GPS telemetry broadcast successfully' });
+      } catch (err: any) {
+        return res.status(500).json({ error: err.message });
+      }
     }
-  });
+  );
 
   // ===========================================================================
   // PHASE 8: ADMIN WEBSITE PORTAL & SYSTEM CONTROL ENDPOINTS
   // ===========================================================================
+
+  // Protect all /api/admin/* endpoints with authentication, admin role, and IP allowlist
+  app.use('/api/admin', authenticateUser, requireAdmin, requireIpAllowlist);
 
   // 1. Command Center Metrics & KPIs
   app.get('/api/admin/metrics', (_req: Request, res: Response) => {
@@ -848,8 +1196,8 @@ export function createApp() {
     }
   });
 
-  // 4. Allocation Override
-  app.post('/api/admin/allocations/:id/override', (req: Request, res: Response) => {
+  // 4. Allocation Override (Requires Re-Authentication)
+  app.post('/api/admin/allocations/:id/override', requireReauthentication, (req: Request, res: Response) => {
     try {
       const { action, newResourceId, newStatus, notes, operator } = req.body;
       if (!action || !['CANCEL', 'REASSIGN', 'UPDATE_STATUS'].includes(action)) {
@@ -972,7 +1320,7 @@ export function createApp() {
     }
   });
 
-  app.post('/api/admin/users/:id/reset-password', async (req: Request, res: Response) => {
+  app.post('/api/admin/users/:id/reset-password', requireReauthentication, async (req: Request, res: Response) => {
     try {
       const { newPassword, operator } = req.body;
       if (!newPassword) return res.status(400).json({ error: 'newPassword is required' });
@@ -984,7 +1332,7 @@ export function createApp() {
     }
   });
 
-  app.post('/api/admin/users/:id/force-logout', (req: Request, res: Response) => {
+  app.post('/api/admin/users/:id/force-logout', requireReauthentication, (req: Request, res: Response) => {
     try {
       const ok = adminService.forceUserLogout(req.params.id, req.body.operator);
       if (!ok) return res.status(404).json({ error: 'User not found' });
@@ -994,7 +1342,7 @@ export function createApp() {
     }
   });
 
-  app.delete('/api/admin/users/:id', (req: Request, res: Response) => {
+  app.delete('/api/admin/users/:id', requireReauthentication, (req: Request, res: Response) => {
     try {
       const ok = adminService.toggleUserActive(req.params.id, false, (req.query.operator as string) || undefined);
       if (!ok) return res.status(404).json({ error: 'User not found' });
@@ -1044,8 +1392,8 @@ export function createApp() {
     }
   });
 
-  // 9. Emergency Broadcast Alerts
-  app.post('/api/admin/broadcasts', (req: Request, res: Response) => {
+  // 9. Emergency Broadcast Alerts (Requires Re-Authentication)
+  app.post('/api/admin/broadcasts', requireReauthentication, (req: Request, res: Response) => {
     try {
       const { title, message, severity, targetArea, latitude, longitude, radiusMeters, operator } = req.body;
       if (!title || !message) {

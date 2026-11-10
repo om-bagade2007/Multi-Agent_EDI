@@ -1,6 +1,7 @@
 import { Server as HttpServer } from 'http';
 import { Server as SocketIOServer, Socket } from 'socket.io';
 import { eventBus } from './eventBus.js';
+import { authService, AuthTokenPayload } from './authService.js';
 import { MessageEnvelope } from '@emergency/shared';
 
 export class SocketService {
@@ -15,8 +16,32 @@ export class SocketService {
       },
     });
 
+    // Authentication handshake middleware
+    this.io.use((socket: Socket, next) => {
+      try {
+        const token =
+          socket.handshake.auth?.token ||
+          (socket.handshake.headers.authorization?.startsWith('Bearer ')
+            ? socket.handshake.headers.authorization.substring(7).trim()
+            : null) ||
+          authService.parseCookies(socket.handshake.headers.cookie)?.accessToken;
+
+        if (token) {
+          const user = authService.verifyAccessToken(token);
+          if (!user) {
+            return next(new Error('Authentication error: Invalid or expired token'));
+          }
+          socket.data.user = user;
+        }
+        next();
+      } catch (err: any) {
+        next(new Error(`Authentication error: ${err.message}`));
+      }
+    });
+
     this.io.on('connection', (socket: Socket) => {
-      console.log(`[WebSocket] Client connected: ${socket.id}`);
+      const user: AuthTokenPayload | undefined = socket.data.user;
+      console.log(`[WebSocket] Client connected: ${socket.id} (User: ${user?.email || 'Anonymous/Citizen'})`);
 
       // Client joins room by role or incident (e.g. citizen tracking specific incident)
       socket.on('join_incident', (incidentId: string) => {
@@ -25,8 +50,16 @@ export class SocketService {
       });
 
       socket.on('join_role_channel', (role: string) => {
+        if (!socket.data.user) {
+          socket.emit('auth_error', { message: 'Authentication required to subscribe to role channel' });
+          return;
+        }
+        if (socket.data.user.role !== 'ADMIN' && socket.data.user.role !== role) {
+          socket.emit('auth_error', { message: `Forbidden: Cannot subscribe to ${role} channel` });
+          return;
+        }
         socket.join(`role:${role}`);
-        console.log(`[WebSocket] Client ${socket.id} joined role:${role}`);
+        console.log(`[WebSocket] Client ${socket.id} (${socket.data.user.email}) joined role:${role}`);
       });
 
       socket.on('disconnect', () => {

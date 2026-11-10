@@ -33,6 +33,12 @@ export const config = {
     refreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
   },
 
+  security: {
+    adminIpAllowlist: (process.env.ADMIN_IP_ALLOWLIST || '*').split(',').map((s) => s.trim()),
+    lockoutMaxAttempts: parseInt(process.env.LOCKOUT_MAX_ATTEMPTS || '5', 10),
+    lockoutDurationMinutes: parseInt(process.env.LOCKOUT_DURATION_MINUTES || '15', 10),
+  },
+
   agentThresholds: {
     genuinenessMinScore: parseInt(process.env.GENUINENESS_MIN_CONFIDENCE_THRESHOLD || '50', 10),
     duplicateDistanceMeters: parseInt(process.env.DUPLICATE_DISTANCE_THRESHOLD_METERS || '300', 10),

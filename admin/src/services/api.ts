@@ -313,8 +313,96 @@ export const api = {
 
   // System Health
   async getSystemHealth() {
-    const res = await fetch(`${API_BASE}/admin/system-health`);
+    const res = await fetch(`${API_BASE}/admin/system-health`, { credentials: 'include' });
     if (!res.ok) throw new Error('Failed to fetch system health');
     return res.json();
   },
+
+  // ==========================================
+  // PHASE 9: AUTHENTICATION & SECURITY CONTROLS
+  // ==========================================
+  currentElevationToken: null as string | null,
+
+  setElevationToken(token: string | null) {
+    this.currentElevationToken = token;
+  },
+
+  async login(email: string, password: string, totpCode?: string) {
+    const res = await fetch(`${API_BASE}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ email, password, totpCode }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Login failed');
+    return data;
+  },
+
+  async complete2Fa(tempToken: string, totpCode: string) {
+    const res = await fetch(`${API_BASE}/auth/login/2fa`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ tempToken, totpCode }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '2FA verification failed');
+    return data;
+  },
+
+  async reauthenticate(password: string) {
+    const res = await fetch(`${API_BASE}/auth/re-authenticate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ password }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Re-authentication failed');
+    if (data.elevationToken) {
+      this.setElevationToken(data.elevationToken);
+    }
+    return data;
+  },
+
+  async logout() {
+    const res = await fetch(`${API_BASE}/auth/logout`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+    this.setElevationToken(null);
+    return res.json();
+  },
+
+  async logoutAll() {
+    const res = await fetch(`${API_BASE}/auth/logout-all`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+    this.setElevationToken(null);
+    return res.json();
+  },
+
+  async getMe() {
+    const res = await fetch(`${API_BASE}/auth/me`, { credentials: 'include' });
+    if (!res.ok) throw new Error('Not authenticated');
+    return res.json();
+  },
+
+  async getSessions() {
+    const res = await fetch(`${API_BASE}/auth/sessions`, { credentials: 'include' });
+    if (!res.ok) throw new Error('Failed to fetch sessions');
+    return res.json();
+  },
+
+  async revokeSession(sessionId: string) {
+    const res = await fetch(`${API_BASE}/auth/sessions/${sessionId}/revoke`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+    if (!res.ok) throw new Error('Failed to revoke session');
+    return res.json();
+  },
 };
+

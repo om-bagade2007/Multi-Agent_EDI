@@ -55,6 +55,8 @@ export class IncidentService {
       ipAddress?: string;
       userAgent?: string;
       deviceId?: string;
+      isRegisteredUser?: boolean;
+      userId?: string;
     };
     mediaUrls?: string[];
     audioUrl?: string;
