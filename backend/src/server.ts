@@ -9,6 +9,7 @@ import { incidentService } from './services/incidentService.js';
 import { hospitalService } from './services/hospitalService.js';
 import { dispatchService } from './services/dispatchService.js';
 import { disasterService } from './services/disasterService.js';
+import { responderService } from './services/responderService.js';
 import { AgentClusterManager } from '../../agents/src/index.js';
 
 export function createApp() {
@@ -692,6 +693,79 @@ export function createApp() {
       db.run("UPDATE incidents SET status = 'RESOLVED' WHERE tracking_number LIKE 'AEGIS-SIM%'");
 
       return res.json({ message: 'Simulation fleet state reset successfully' });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ============================================================================
+  // FIELD RESPONDER MOBILE ENDPOINTS (PHASE 7)
+  // ============================================================================
+
+  // 1. Responder Login (Call Sign or User Email)
+  app.post('/api/responder/login', async (req: Request, res: Response) => {
+    try {
+      const { identifier, password } = req.body;
+      if (!identifier) {
+        return res.status(400).json({ error: 'Call sign or email identifier is required' });
+      }
+
+      const session = await responderService.loginResponder(identifier, password);
+      if (!session) {
+        return res.status(401).json({ error: `Invalid responder identifier '${identifier}'. Try 'MEDIC-101', 'PATROL-11', 'TENDER-01', or staff email.` });
+      }
+
+      return res.json({ message: 'Responder authentication successful', session });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 2. Get active assignment for responder
+  app.get('/api/responder/assignments/:unitId', (req: Request, res: Response) => {
+    try {
+      const { unitId } = req.params;
+      const assignment = responderService.getResponderAssignment(unitId);
+      if (!assignment) {
+        return res.json({ assignment: null, message: 'No active assignments for this unit.' });
+      }
+      return res.json({ assignment });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 3. Update assignment milestone status
+  app.post('/api/responder/assignments/:allocationId/status', async (req: Request, res: Response) => {
+    try {
+      const { allocationId } = req.params;
+      const { status, responderGps } = req.body;
+
+      if (!status || !['ACCEPTED', 'DECLINED', 'EN_ROUTE', 'ON_SCENE', 'COMPLETED'].includes(status)) {
+        return res.status(400).json({ error: "Invalid status. Must be ACCEPTED, DECLINED, EN_ROUTE, ON_SCENE, or COMPLETED" });
+      }
+
+      const success = await responderService.updateAssignmentStatus(allocationId, status, responderGps);
+      if (!success) {
+        return res.status(404).json({ error: `Allocation ${allocationId} not found` });
+      }
+
+      return res.json({ message: `Assignment status updated to ${status}` });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 4. Live responder GPS broadcast
+  app.post('/api/responder/telemetry', async (req: Request, res: Response) => {
+    try {
+      const { unitId, unitKind, latitude, longitude, heading, speedKmh } = req.body;
+      if (!unitId || latitude === undefined || longitude === undefined) {
+        return res.status(400).json({ error: 'unitId, latitude, and longitude are required' });
+      }
+
+      await responderService.updateResponderGps(unitId, unitKind || 'AMBULANCE', Number(latitude), Number(longitude), heading, speedKmh);
+      return res.json({ message: 'Responder GPS telemetry broadcast successfully' });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
