@@ -57,11 +57,14 @@ edi 2/
 │   │   └── App.tsx             # Single-page citizen emergency application
 │   └── vite.config.ts          # Configured for Port 3000
 │
-├── mobile/                     # Citizen SOS & Responder Mobile App (React Native / Expo)
+├── mobile/                     # Existing Citizen SOS & Responder app (React Native / Expo)
 │   ├── src/
 │   │   ├── screens/            # Citizen One-Tap SOS, Responder HUD, Milestone Progress
 │   │   └── services/           # Offline SQLite queue, SMS fallback, Keystore storage
 │   └── android/app/            # ProGuard/R8 obfuscation & security rules
+├── flutter_mobile/             # Flutter citizen and responder mobile app
+│   ├── lib/                    # Flutter UI, API client, and device location
+│   └── android/                # Flutter Android host project (required for Android builds)
 │
 ├── shared/                     # Shared Monorepo Library (Zero external dependencies)
 │   └── src/
@@ -86,7 +89,8 @@ edi 2/
 | **Citizen Emergency Web Portal** | `3000` | [http://localhost:3000](http://localhost:3000) | Live Simulation Map, Citizen SOS form, Hospital Bed tracker, Tactical CAD HUD |
 | **Operations Command Center** | `3001` | [http://localhost:3001](http://localhost:3001) | Full-screen administrator portal, 5-Agent controls, User management, Audit logs |
 | **Backend REST & WebSocket API** | `5000` | [http://localhost:5000/api/health](http://localhost:5000/api/health) | Realtime event bus, 5-agent coordinator engine, API proxies, and security middleware |
-| **Mobile App (Expo Dev Server)** | `8081` | Metro Bundler | Citizen SOS and First Responder mobile dashboard (Expo Go / Android / iOS) |
+| **Existing Mobile App (Expo)** | `8081` | Metro Bundler | Existing React Native client |
+| **Flutter Mobile App** | N/A | Android/iOS app | Flutter citizen SOS, incident, hospital, and responder client |
 
 ---
 
@@ -123,6 +127,22 @@ npm run dev:admin
 cd mobile
 npm start
 ```
+
+### Flutter Mobile App
+
+The Flutter client lives alongside the existing Expo client and uses the same backend. Install Flutter and Android Studio/Android SDK, then from the repository root run:
+
+```bash
+cd flutter_mobile
+flutter pub get
+flutter run --dart-define=API_BASE_URL=http://10.0.2.2:5000
+```
+
+`10.0.2.2` reaches the host computer from an Android emulator. On a physical device, open the app's **Server** tab to set and test the backend address. For USB, run `adb reverse tcp:5000 tcp:5000` and use `http://127.0.0.1:5000`; over Wi-Fi, use the computer's LAN IP (for example `http://192.168.1.20:5000`) and ensure the phone can reach the backend. Use an HTTPS API URL for release builds. The app requests foreground location permission before submitting an incident; calls and SMS open the phone's dialer or message composer for the user to confirm.
+
+### Admin Portal Sign-In
+
+The admin portal requires an administrator account and two-factor authentication. On first sign-in, if the account has not enrolled TOTP yet, the portal displays a setup key to add to an authenticator app; enter the generated 6-digit code to finish signing in and enable 2FA.
 
 ---
 

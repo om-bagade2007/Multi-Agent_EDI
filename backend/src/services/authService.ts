@@ -167,9 +167,12 @@ export class AuthService {
   public generateTotpSecret(userEmail: string): { secret: string; uri: string } {
     const randomBytes = crypto.randomBytes(20);
     const secret = base32Encode(randomBytes);
+    return { secret, uri: this.createTotpUri(secret, userEmail) };
+  }
+
+  private createTotpUri(secret: string, userEmail: string): string {
     const issuer = 'Aegis Emergency Grid';
-    const uri = `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(userEmail)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
-    return { secret, uri };
+    return `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(userEmail)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
   }
 
   public verifyTotp(secret: string, token: string): boolean {
@@ -263,7 +266,12 @@ export class AuthService {
       deviceName?: string;
     }
   ): Promise<
-    | { require2FA: true; tempToken: string; user: { id: string; email: string; role: UserRole } }
+    | {
+        require2FA: true;
+        tempToken: string;
+        user: { id: string; email: string; role: UserRole };
+        setupUri?: string;
+      }
     | {
         require2FA: false;
         user: Omit<User, 'passwordHash' | 'twoFactorSecret'>;
@@ -365,7 +373,15 @@ export class AuthService {
       if (!options?.totpCode) {
         if (!user.two_factor_secret) {
           const { secret } = this.generateTotpSecret(user.email);
-          db.run('UPDATE users SET two_factor_secret = ? WHERE id = ?', [secret, user.id]);
+          if (user.role === 'ADMIN') {
+            db.run(
+              'UPDATE users SET two_factor_secret = ?, is_2fa_enabled = 0 WHERE id = ?',
+              [secret, user.id]
+            );
+            user.is_2fa_enabled = 0;
+          } else {
+            db.run('UPDATE users SET two_factor_secret = ? WHERE id = ?', [secret, user.id]);
+          }
           user.two_factor_secret = secret;
         }
 
@@ -389,6 +405,9 @@ export class AuthService {
           require2FA: true,
           tempToken,
           user: { id: user.id, email: user.email, role: user.role as UserRole },
+          ...(user.role === 'ADMIN' && !user.is_2fa_enabled
+            ? { setupUri: this.createTotpUri(user.two_factor_secret, user.email) }
+            : {}),
         };
       }
 
@@ -505,6 +524,13 @@ export class AuthService {
         status: 'WARNING',
       });
       throw new Error('Invalid 2FA code. Please verify the code on your authenticator device.');
+    }
+
+    if (user.role === 'ADMIN' && !user.is_2fa_enabled) {
+      db.run(
+        'UPDATE users SET is_2fa_enabled = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        [user.id]
+      );
     }
 
     const nowIso = new Date().toISOString();

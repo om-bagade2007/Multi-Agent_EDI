@@ -1,28 +1,69 @@
 const rawBase = (import.meta as any).env?.VITE_API_URL || 'http://localhost:5000';
 const API_BASE = rawBase.endsWith('/api') ? rawBase : `${rawBase.replace(/\/+$/, '')}/api`;
 
+let refreshInFlight: Promise<boolean> | null = null;
+
+async function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const send = () => window.fetch(url, { ...init, credentials: 'include' });
+  const response = await send();
+  const path = new URL(url, window.location.href).pathname;
+  const isAuthRequest =
+    path.endsWith('/auth/login') ||
+    path.endsWith('/auth/login/2fa') ||
+    path.endsWith('/auth/refresh');
+
+  if (response.status !== 401 || isAuthRequest) {
+    return response;
+  }
+
+  if (!refreshInFlight) {
+    refreshInFlight = window
+      .fetch(`${API_BASE}/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+      })
+      .then((refreshResponse) => refreshResponse.ok)
+      .finally(() => {
+        refreshInFlight = null;
+      });
+  }
+
+  return (await refreshInFlight) ? send() : response;
+}
+
+async function getCollection(path: string, key: string, errorMessage: string) {
+  const res = await apiFetch(`${API_BASE}${path}`);
+  if (!res.ok) throw new Error(errorMessage);
+  const data = await res.json();
+  const collection = Array.isArray(data) ? data : data?.[key];
+  if (!Array.isArray(collection)) {
+    throw new Error(`Unexpected server response while loading ${key}.`);
+  }
+  return collection;
+}
+
 export const api = {
   // Command Center & Metrics
   async getMetrics() {
-    const res = await fetch(`${API_BASE}/admin/metrics`);
+    const res = await apiFetch(`${API_BASE}/admin/metrics`);
     if (!res.ok) throw new Error('Failed to fetch metrics');
     return res.json();
   },
 
   async getIncidents() {
-    const res = await fetch(`${API_BASE}/incidents`);
-    if (!res.ok) throw new Error('Failed to fetch incidents');
-    return res.json();
+    return getCollection('/incidents', 'incidents', 'Failed to fetch incidents');
   },
 
   async getReviewQueue() {
-    const res = await fetch(`${API_BASE}/incidents/review-queue`);
-    if (!res.ok) throw new Error('Failed to fetch review queue');
-    return res.json();
+    return getCollection(
+      '/incidents/review-queue',
+      'incidents',
+      'Failed to fetch review queue',
+    );
   },
 
   async reviewIncident(id: string, action: 'APPROVE' | 'REJECT', notes?: string) {
-    const res = await fetch(`${API_BASE}/incidents/${id}/review`, {
+    const res = await apiFetch(`${API_BASE}/incidents/${id}/review`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action, notes, operatorId: 'admin@aegis.gov' }),
@@ -32,7 +73,7 @@ export const api = {
   },
 
   async mergeDuplicateIncident(id: string, targetIncidentId: string) {
-    const res = await fetch(`${API_BASE}/admin/incidents/${id}/merge`, {
+    const res = await apiFetch(`${API_BASE}/admin/incidents/${id}/merge`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ targetIncidentId, operator: 'admin@aegis.gov' }),
@@ -42,7 +83,7 @@ export const api = {
   },
 
   async forceEscalateIncident(id: string, notes?: string) {
-    const res = await fetch(`${API_BASE}/admin/incidents/${id}/force-escalate`, {
+    const res = await apiFetch(`${API_BASE}/admin/incidents/${id}/force-escalate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ notes, operator: 'admin@aegis.gov' }),
@@ -52,7 +93,7 @@ export const api = {
   },
 
   async overrideAllocation(id: string, action: 'CANCEL' | 'REASSIGN' | 'UPDATE_STATUS', data: { newResourceId?: string; newStatus?: string; notes?: string }) {
-    const res = await fetch(`${API_BASE}/admin/allocations/${id}/override`, {
+    const res = await apiFetch(`${API_BASE}/admin/allocations/${id}/override`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action, ...data, operator: 'admin@aegis.gov' }),
@@ -63,13 +104,13 @@ export const api = {
 
   // Agents Controls
   async getAgentStatuses() {
-    const res = await fetch(`${API_BASE}/admin/agents/status`);
+    const res = await apiFetch(`${API_BASE}/admin/agents/status`);
     if (!res.ok) throw new Error('Failed to fetch agent statuses');
     return res.json();
   },
 
   async pauseAgent(role: string) {
-    const res = await fetch(`${API_BASE}/admin/agents/${role}/pause`, {
+    const res = await apiFetch(`${API_BASE}/admin/agents/${role}/pause`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ operator: 'admin@aegis.gov' }),
@@ -79,7 +120,7 @@ export const api = {
   },
 
   async resumeAgent(role: string) {
-    const res = await fetch(`${API_BASE}/admin/agents/${role}/resume`, {
+    const res = await apiFetch(`${API_BASE}/admin/agents/${role}/resume`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ operator: 'admin@aegis.gov' }),
@@ -90,13 +131,11 @@ export const api = {
 
   // Resources
   async getHospitals() {
-    const res = await fetch(`${API_BASE}/hospitals`);
-    if (!res.ok) throw new Error('Failed to fetch hospitals');
-    return res.json();
+    return getCollection('/hospitals', 'hospitals', 'Failed to fetch hospitals');
   },
 
   async createHospital(data: any) {
-    const res = await fetch(`${API_BASE}/admin/resources/hospitals`, {
+    const res = await apiFetch(`${API_BASE}/admin/resources/hospitals`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...data, operator: 'admin@aegis.gov' }),
@@ -106,7 +145,7 @@ export const api = {
   },
 
   async updateHospital(id: string, data: any) {
-    const res = await fetch(`${API_BASE}/admin/resources/hospitals/${id}`, {
+    const res = await apiFetch(`${API_BASE}/admin/resources/hospitals/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...data, operator: 'admin@aegis.gov' }),
@@ -116,7 +155,7 @@ export const api = {
   },
 
   async deleteHospital(id: string) {
-    const res = await fetch(`${API_BASE}/admin/resources/hospitals/${id}?operator=admin@aegis.gov`, {
+    const res = await apiFetch(`${API_BASE}/admin/resources/hospitals/${id}?operator=admin@aegis.gov`, {
       method: 'DELETE',
     });
     if (!res.ok) throw new Error('Failed to delete hospital');
@@ -124,19 +163,19 @@ export const api = {
   },
 
   async getPoliceStations() {
-    const res = await fetch(`${API_BASE}/police/stations`);
-    if (!res.ok) throw new Error('Failed to fetch police stations');
-    return res.json();
+    return getCollection(
+      '/police/stations',
+      'stations',
+      'Failed to fetch police stations',
+    );
   },
 
   async getPoliceUnits() {
-    const res = await fetch(`${API_BASE}/police/units`);
-    if (!res.ok) throw new Error('Failed to fetch police units');
-    return res.json();
+    return getCollection('/police/units', 'units', 'Failed to fetch police units');
   },
 
   async createPoliceStation(data: any) {
-    const res = await fetch(`${API_BASE}/admin/resources/police-stations`, {
+    const res = await apiFetch(`${API_BASE}/admin/resources/police-stations`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...data, operator: 'admin@aegis.gov' }),
@@ -146,7 +185,7 @@ export const api = {
   },
 
   async createPoliceUnit(data: any) {
-    const res = await fetch(`${API_BASE}/admin/resources/police-units`, {
+    const res = await apiFetch(`${API_BASE}/admin/resources/police-units`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...data, operator: 'admin@aegis.gov' }),
@@ -156,19 +195,19 @@ export const api = {
   },
 
   async getFireStations() {
-    const res = await fetch(`${API_BASE}/fire/stations`);
-    if (!res.ok) throw new Error('Failed to fetch fire stations');
-    return res.json();
+    return getCollection(
+      '/fire/stations',
+      'stations',
+      'Failed to fetch fire stations',
+    );
   },
 
   async getFireTrucks() {
-    const res = await fetch(`${API_BASE}/fire/trucks`);
-    if (!res.ok) throw new Error('Failed to fetch fire trucks');
-    return res.json();
+    return getCollection('/fire/trucks', 'trucks', 'Failed to fetch fire trucks');
   },
 
   async createFireStation(data: any) {
-    const res = await fetch(`${API_BASE}/admin/resources/fire-stations`, {
+    const res = await apiFetch(`${API_BASE}/admin/resources/fire-stations`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...data, operator: 'admin@aegis.gov' }),
@@ -178,7 +217,7 @@ export const api = {
   },
 
   async createFireTruck(data: any) {
-    const res = await fetch(`${API_BASE}/admin/resources/fire-trucks`, {
+    const res = await apiFetch(`${API_BASE}/admin/resources/fire-trucks`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...data, operator: 'admin@aegis.gov' }),
@@ -188,26 +227,28 @@ export const api = {
   },
 
   async getDisasterTeams() {
-    const res = await fetch(`${API_BASE}/disaster/teams`);
-    if (!res.ok) throw new Error('Failed to fetch disaster teams');
-    return res.json();
+    return getCollection(
+      '/disaster/teams',
+      'teams',
+      'Failed to fetch disaster teams',
+    );
   },
 
   async getShelters() {
-    const res = await fetch(`${API_BASE}/disaster/shelters`);
-    if (!res.ok) throw new Error('Failed to fetch shelters');
-    return res.json();
+    return getCollection(
+      '/disaster/shelters',
+      'shelters',
+      'Failed to fetch shelters',
+    );
   },
 
   // Users
   async getUsers() {
-    const res = await fetch(`${API_BASE}/admin/users`);
-    if (!res.ok) throw new Error('Failed to fetch users');
-    return res.json();
+    return getCollection('/admin/users', 'users', 'Failed to fetch users');
   },
 
   async createUser(data: any) {
-    const res = await fetch(`${API_BASE}/admin/users`, {
+    const res = await apiFetch(`${API_BASE}/admin/users`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...data, operator: 'admin@aegis.gov' }),
@@ -220,7 +261,7 @@ export const api = {
   },
 
   async updateUser(id: string, data: any) {
-    const res = await fetch(`${API_BASE}/admin/users/${id}`, {
+    const res = await apiFetch(`${API_BASE}/admin/users/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...data, operator: 'admin@aegis.gov' }),
@@ -230,7 +271,7 @@ export const api = {
   },
 
   async resetPassword(id: string, newPassword: string) {
-    const res = await fetch(`${API_BASE}/admin/users/${id}/reset-password`, {
+    const res = await apiFetch(`${API_BASE}/admin/users/${id}/reset-password`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ newPassword, operator: 'admin@aegis.gov' }),
@@ -240,7 +281,7 @@ export const api = {
   },
 
   async forceLogout(id: string) {
-    const res = await fetch(`${API_BASE}/admin/users/${id}/force-logout`, {
+    const res = await apiFetch(`${API_BASE}/admin/users/${id}/force-logout`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ operator: 'admin@aegis.gov' }),
@@ -250,7 +291,7 @@ export const api = {
   },
 
   async deleteUser(id: string) {
-    const res = await fetch(`${API_BASE}/admin/users/${id}?operator=admin@aegis.gov`, {
+    const res = await apiFetch(`${API_BASE}/admin/users/${id}?operator=admin@aegis.gov`, {
       method: 'DELETE',
     });
     if (!res.ok) throw new Error('Failed to deactivate user');
@@ -265,15 +306,17 @@ export const api = {
     if (params?.status) searchParams.set('status', params.status);
     if (params?.limit) searchParams.set('limit', String(params.limit));
 
-    const res = await fetch(`${API_BASE}/admin/audit-logs?${searchParams.toString()}`);
+    const res = await apiFetch(`${API_BASE}/admin/audit-logs?${searchParams.toString()}`);
     if (!res.ok) throw new Error('Failed to fetch audit logs');
     return res.json();
   },
 
   async getAgentLogs() {
-    const res = await fetch(`${API_BASE}/logs/agent-activity?limit=50`);
-    if (!res.ok) throw new Error('Failed to fetch agent logs');
-    return res.json();
+    return getCollection(
+      '/logs/agent-activity?limit=50',
+      'logs',
+      'Failed to fetch agent logs',
+    );
   },
 
   getAuditExportUrl() {
@@ -282,16 +325,18 @@ export const api = {
 
   // Reports
   async getReport(timeframe: 'daily' | 'weekly' | 'monthly') {
-    const res = await fetch(`${API_BASE}/admin/reports?timeframe=${timeframe}`);
+    const res = await apiFetch(`${API_BASE}/admin/reports?timeframe=${timeframe}`);
     if (!res.ok) throw new Error('Failed to fetch report');
     return res.json();
   },
 
   // Broadcasts
   async getBroadcasts() {
-    const res = await fetch(`${API_BASE}/admin/broadcasts`);
-    if (!res.ok) throw new Error('Failed to fetch broadcasts');
-    return res.json();
+    return getCollection(
+      '/admin/broadcasts',
+      'broadcasts',
+      'Failed to fetch broadcasts',
+    );
   },
 
   async sendBroadcast(data: {
@@ -303,7 +348,7 @@ export const api = {
     longitude?: number;
     radiusMeters?: number;
   }) {
-    const res = await fetch(`${API_BASE}/admin/broadcasts`, {
+    const res = await apiFetch(`${API_BASE}/admin/broadcasts`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...data, operator: 'admin@aegis.gov' }),
@@ -314,7 +359,7 @@ export const api = {
 
   // System Health
   async getSystemHealth() {
-    const res = await fetch(`${API_BASE}/admin/system-health`, { credentials: 'include' });
+    const res = await apiFetch(`${API_BASE}/admin/system-health`, { credentials: 'include' });
     if (!res.ok) throw new Error('Failed to fetch system health');
     return res.json();
   },
@@ -329,7 +374,7 @@ export const api = {
   },
 
   async login(email: string, password: string, totpCode?: string) {
-    const res = await fetch(`${API_BASE}/auth/login`, {
+    const res = await apiFetch(`${API_BASE}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
@@ -341,7 +386,7 @@ export const api = {
   },
 
   async complete2Fa(tempToken: string, totpCode: string) {
-    const res = await fetch(`${API_BASE}/auth/login/2fa`, {
+    const res = await apiFetch(`${API_BASE}/auth/login/2fa`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
@@ -353,7 +398,7 @@ export const api = {
   },
 
   async reauthenticate(password: string) {
-    const res = await fetch(`${API_BASE}/auth/re-authenticate`, {
+    const res = await apiFetch(`${API_BASE}/auth/re-authenticate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
@@ -368,7 +413,7 @@ export const api = {
   },
 
   async logout() {
-    const res = await fetch(`${API_BASE}/auth/logout`, {
+    const res = await apiFetch(`${API_BASE}/auth/logout`, {
       method: 'POST',
       credentials: 'include',
     });
@@ -377,7 +422,7 @@ export const api = {
   },
 
   async logoutAll() {
-    const res = await fetch(`${API_BASE}/auth/logout-all`, {
+    const res = await apiFetch(`${API_BASE}/auth/logout-all`, {
       method: 'POST',
       credentials: 'include',
     });
@@ -386,19 +431,19 @@ export const api = {
   },
 
   async getMe() {
-    const res = await fetch(`${API_BASE}/auth/me`, { credentials: 'include' });
+    const res = await apiFetch(`${API_BASE}/auth/me`, { credentials: 'include' });
     if (!res.ok) throw new Error('Not authenticated');
     return res.json();
   },
 
   async getSessions() {
-    const res = await fetch(`${API_BASE}/auth/sessions`, { credentials: 'include' });
+    const res = await apiFetch(`${API_BASE}/auth/sessions`, { credentials: 'include' });
     if (!res.ok) throw new Error('Failed to fetch sessions');
     return res.json();
   },
 
   async revokeSession(sessionId: string) {
-    const res = await fetch(`${API_BASE}/auth/sessions/${sessionId}/revoke`, {
+    const res = await apiFetch(`${API_BASE}/auth/sessions/${sessionId}/revoke`, {
       method: 'POST',
       credentials: 'include',
     });

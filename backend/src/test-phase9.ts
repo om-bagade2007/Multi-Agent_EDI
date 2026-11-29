@@ -148,11 +148,18 @@ async function runPhase9Tests() {
     check('Challenge indicates require2FA: true', adminChallenge.require2FA === true);
     check('Temporary 5-minute challenge token issued', Boolean(adminChallenge.tempToken));
 
-    // Get admin secret from database
-    const adminDb = db.queryOne<{ two_factor_secret: string }>('SELECT two_factor_secret FROM users WHERE email = ?', [
-      adminEmail,
-    ]);
+    const adminDb = db.queryOne<{
+      two_factor_secret: string;
+      is_2fa_enabled: number;
+    }>('SELECT two_factor_secret, is_2fa_enabled FROM users WHERE email = ?', [adminEmail]);
     check('Admin has provisioned TOTP secret', Boolean(adminDb?.two_factor_secret));
+    if (!adminDb?.is_2fa_enabled) {
+      check(
+        'First-time admin challenge includes authenticator setup URI',
+        typeof adminChallenge.setupUri === 'string' &&
+          adminChallenge.setupUri.includes(adminDb!.two_factor_secret),
+      );
+    }
 
     // Step B: Submit invalid 2FA code -> rejected
     const bad2FaRes = await fetch(`${baseUrl}/api/auth/login/2fa`, {
@@ -179,12 +186,24 @@ async function runPhase9Tests() {
     check('Access token returned for Admin session', Boolean(adminSession.accessToken));
     check('Refresh token returned for Admin session', Boolean(adminSession.refreshToken));
     check('Admin role confirmed in authenticated user payload', adminSession.user.role === 'ADMIN');
+    const enabledAdmin = db.queryOne<{ is_2fa_enabled: number }>(
+      'SELECT is_2fa_enabled FROM users WHERE email = ?',
+      [adminEmail],
+    );
+    check('Successful first-time admin TOTP verification enables 2FA', Boolean(enabledAdmin?.is_2fa_enabled));
 
     // Verify Set-Cookie header contains httpOnly Secure cookies
     const cookieHeader = good2FaRes.headers.get('set-cookie') || '';
     check('httpOnly accessToken cookie sent in response header', cookieHeader.includes('accessToken='));
     check('httpOnly refreshToken cookie sent in response header', cookieHeader.includes('refreshToken='));
     check('SameSite=Strict cookie policy applied', cookieHeader.toLowerCase().includes('samesite=strict'));
+    check('Auth cookies are available to protected admin routes', cookieHeader.includes('Path=/'));
+
+    const accessCookie = cookieHeader.match(/(?:^|,\s*)accessToken=([^;,\s]+)/)?.[1];
+    const cookieMetricsRes = await fetch(`${baseUrl}/api/admin/metrics`, {
+      headers: { Cookie: `accessToken=${accessCookie}` },
+    });
+    check('Authenticated admin cookie grants protected metrics access', cookieMetricsRes.status === 200);
 
     const adminToken = adminSession.accessToken;
 

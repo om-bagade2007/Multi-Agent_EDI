@@ -11,7 +11,8 @@ The Aegis Multi-Agent Emergency Response System is an autonomous, real-time cris
 flowchart TD
     subgraph Clients["Multi-Client Layer"]
         CW["Citizen Web Portal\n(React + Tailwind + Leaflet)"]
-        MA["Mobile App\n(React Native / Expo)"]
+        MA["Existing Mobile App\n(React Native / Expo)"]
+        FM["Mobile App\n(Flutter)"]
         AP["Admin Command Portal\n(React + Tailwind)"]
         HD["Hospital Staff Dashboard\n(React Web)"]
     end
@@ -37,6 +38,7 @@ flowchart TD
 
     CW -->|HTTPS / WSS| Gateway
     MA -->|HTTPS / WSS| Gateway
+    FM -->|HTTPS / WSS| Gateway
     AP -->|HTTPS / WSS| Gateway
     HD -->|HTTPS / WSS| Gateway
 

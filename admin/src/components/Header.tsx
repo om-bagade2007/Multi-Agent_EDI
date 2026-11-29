@@ -1,4 +1,4 @@
-import { RefreshCw, BellRing } from 'lucide-react';
+import { RefreshCw, BellRing, LogOut } from 'lucide-react';
 
 interface HeaderProps {
   title: string;
@@ -7,6 +7,8 @@ interface HeaderProps {
   onRefresh: () => void;
   onOpenBroadcast: () => void;
   clusterStatus: 'NORMAL' | 'ELEVATED' | 'CRITICAL';
+  realtimeStatus: 'CONNECTING' | 'CONNECTED' | 'DISCONNECTED';
+  onLogout: () => void;
 }
 
 export function Header({
@@ -16,6 +18,8 @@ export function Header({
   onRefresh,
   onOpenBroadcast,
   clusterStatus,
+  realtimeStatus,
+  onLogout,
 }: HeaderProps) {
   const getStatusBadge = () => {
     switch (clusterStatus) {
@@ -36,6 +40,21 @@ export function Header({
       </div>
 
       <div className="flex items-center space-x-3">
+        <div
+          className={`flex items-center space-x-2 px-3 py-1.5 rounded-full border text-xs font-semibold ${
+            realtimeStatus === 'CONNECTED'
+              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
+              : realtimeStatus === 'CONNECTING'
+                ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                : 'border-red-500/30 bg-red-500/10 text-red-400'
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <span className="w-2 h-2 rounded-full bg-current" />
+          <span>LIVE: {realtimeStatus.toLowerCase()}</span>
+        </div>
+
         {/* Cluster Status Pill */}
         <div className={`flex items-center space-x-2 px-3 py-1.5 rounded-full border text-xs font-semibold ${getStatusBadge()}`}>
           <span className="w-2 h-2 rounded-full bg-current animate-pulse" />
@@ -59,6 +78,15 @@ export function Header({
           title="Refresh Grid Data"
         >
           <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-indigo-400' : ''}`} />
+        </button>
+
+        <button
+          onClick={onLogout}
+          className="flex items-center gap-2 rounded-xl border border-slate-700/50 bg-slate-800/70 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:bg-slate-700/80 hover:text-white"
+          title="Sign out of the admin portal"
+        >
+          <LogOut className="h-4 w-4" />
+          <span>Sign out</span>
         </button>
       </div>
     </header>

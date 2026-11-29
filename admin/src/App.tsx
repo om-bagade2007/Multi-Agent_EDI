@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { io } from 'socket.io-client';
 import { api } from './services/api';
+import { AdminLoginScreen } from './components/AdminLoginScreen';
 import { Sidebar, AdminTab } from './components/Sidebar';
 import { Header } from './components/Header';
 import { CommandCenterTab } from './components/CommandCenterTab';
@@ -13,8 +14,12 @@ import { BroadcastTab } from './components/BroadcastTab';
 import { SystemHealthTab } from './components/SystemHealthTab';
 
 export default function App() {
+  const [authStatus, setAuthStatus] = useState<'checking' | 'signed-out' | 'authenticated'>('checking');
+  const [currentUser, setCurrentUser] = useState<any | null>(null);
   const [currentTab, setCurrentTab] = useState<AdminTab>('command-center');
   const [isLoading, setIsLoading] = useState(false);
+  const [dataError, setDataError] = useState<string | null>(null);
+  const [realtimeStatus, setRealtimeStatus] = useState<'CONNECTING' | 'CONNECTED' | 'DISCONNECTED'>('CONNECTING');
 
   // Core Data Stores
   const [metrics, setMetrics] = useState<any | null>(null);
@@ -38,8 +43,41 @@ export default function App() {
   // Inspector modal for an incident
   const [inspectIncident, setInspectIncident] = useState<any | null>(null);
 
+  const handleAuthenticated = useCallback(async () => {
+    const session = await api.getMe();
+    if (session.user?.role !== 'ADMIN') {
+      await api.logout();
+      throw new Error('This portal requires an administrator account.');
+    }
+    setCurrentUser(session.user);
+    setAuthStatus('authenticated');
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    api.getMe().then((session) => {
+      if (!active) return;
+      if (session.user?.role === 'ADMIN') {
+        setCurrentUser(session.user);
+        setAuthStatus('authenticated');
+      } else {
+        setAuthStatus('signed-out');
+        void api.logout().catch((error) => {
+          console.error('[Admin] Failed to clear a non-admin session:', error);
+        });
+      }
+    }).catch(() => {
+      if (active) setAuthStatus('signed-out');
+    });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const fetchCoreData = useCallback(async () => {
     setIsLoading(true);
+    let metricsLoadError: unknown;
     try {
       const [
         metricsData,
@@ -59,7 +97,10 @@ export default function App() {
         bcData,
         healthData,
       ] = await Promise.all([
-        api.getMetrics().catch(() => null),
+        api.getMetrics().catch((error) => {
+          metricsLoadError = error;
+          return null;
+        }),
         api.getIncidents().catch(() => []),
         api.getReviewQueue().catch(() => []),
         api.getHospitals().catch(() => []),
@@ -77,7 +118,16 @@ export default function App() {
         api.getSystemHealth().catch(() => null),
       ]);
 
-      if (metricsData) setMetrics(metricsData);
+      if (metricsData) {
+        setMetrics(metricsData);
+        setDataError(null);
+      } else if (metricsLoadError) {
+        setDataError(
+          metricsLoadError instanceof Error
+            ? metricsLoadError.message
+            : 'Could not load administrator metrics. Check the backend connection and sign-in.',
+        );
+      }
       setIncidents(incidentsData);
       setReviewQueue(queueData);
       setHospitals(hospitalsData);
@@ -101,30 +151,79 @@ export default function App() {
   }, [reportTimeframe]);
 
   useEffect(() => {
+    if (authStatus !== 'authenticated') return;
+
     fetchCoreData();
+    setRealtimeStatus('CONNECTING');
 
     // Setup Socket.IO subscription
     const wsUrl = (import.meta as any).env?.VITE_WS_URL || 'http://localhost:5000';
     const socket = io(wsUrl, {
       transports: ['websocket', 'polling'],
       reconnectionAttempts: 5,
+      withCredentials: true,
     });
+
+    let refreshTimer: number | undefined;
+    const refreshAfterEvent = () => {
+      if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => {
+        fetchCoreData();
+      }, 200);
+    };
 
     socket.on('connect', () => {
+      setRealtimeStatus('CONNECTED');
       console.log('[Admin] Connected to central real-time grid');
     });
+    socket.on('disconnect', () => setRealtimeStatus('DISCONNECTED'));
+    socket.on('connect_error', (error) => {
+      setRealtimeStatus('DISCONNECTED');
+      console.error('[Admin] Real-time connection failed:', error.message);
+    });
 
-    socket.on('INCIDENT_CREATED', () => fetchCoreData());
-    socket.on('INCIDENT_VERIFIED', () => fetchCoreData());
-    socket.on('INCIDENT_STATUS_CHANGED', () => fetchCoreData());
-    socket.on('ALLOCATION_UPDATED', () => fetchCoreData());
-    socket.on('AGENT_STATUS_CHANGED', () => fetchCoreData());
-    socket.on('EMERGENCY_BROADCAST', () => fetchCoreData());
+    socket.on('agent_event', refreshAfterEvent);
+    socket.on('INCIDENT_CREATED', refreshAfterEvent);
+    socket.on('INCIDENT_VERIFIED', refreshAfterEvent);
+    socket.on('INCIDENT_STATUS_CHANGED', refreshAfterEvent);
+    socket.on('ALLOCATION_UPDATED', refreshAfterEvent);
+    socket.on('AGENT_STATUS_CHANGED', refreshAfterEvent);
+    socket.on('EMERGENCY_BROADCAST', refreshAfterEvent);
 
     return () => {
+      if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
       socket.disconnect();
     };
-  }, [fetchCoreData]);
+  }, [authStatus, fetchCoreData]);
+
+  const handleLogout = async () => {
+    try {
+      await api.logout();
+      setCurrentUser(null);
+      setAuthStatus('signed-out');
+    } catch (error) {
+      alert(
+        error instanceof Error
+          ? `Could not sign out: ${error.message}`
+          : 'Could not sign out. Please try again.',
+      );
+    }
+  };
+
+  if (authStatus === 'checking') {
+    return (
+      <main className="min-h-screen bg-[#070b14] flex items-center justify-center">
+        <div className="flex items-center gap-3 text-slate-300">
+          <img src="/aegis-crest.png" alt="" className="h-10 w-10 object-contain" />
+          <span className="text-sm">Checking administrator session…</span>
+        </div>
+      </main>
+    );
+  }
+
+  if (authStatus === 'signed-out') {
+    return <AdminLoginScreen onAuthenticated={handleAuthenticated} />;
+  }
 
   // Actions
   const handlePauseAgent = async (role: string) => {
@@ -333,6 +432,8 @@ export default function App() {
         onSelectTab={setCurrentTab}
         activeIncidentsCount={metrics?.incidentSummary?.active || 0}
         reviewQueueCount={reviewQueue.length}
+        operatorName={currentUser?.fullName || currentUser?.email || 'Administrator'}
+        operatorEmail={currentUser?.email || ''}
       />
 
       {/* Main Workspace */}
@@ -344,9 +445,27 @@ export default function App() {
           onRefresh={fetchCoreData}
           onOpenBroadcast={() => setCurrentTab('broadcast')}
           clusterStatus={clusterStatus}
+          realtimeStatus={realtimeStatus}
+          onLogout={handleLogout}
         />
 
         <main className="flex-1 p-6 overflow-y-auto space-y-6">
+          {dataError && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200"
+            >
+              <span>Admin data refresh failed: {dataError}</span>
+              <button
+                type="button"
+                onClick={fetchCoreData}
+                className="rounded-lg border border-red-300/30 px-3 py-1.5 font-semibold hover:bg-red-500/10"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
           {currentTab === 'command-center' && (
             <CommandCenterTab
               metrics={metrics}

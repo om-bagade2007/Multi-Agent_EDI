@@ -7,7 +7,6 @@ import {
   BarChart3,
   Megaphone,
   Activity,
-  Shield,
 } from 'lucide-react';
 
 export type AdminTab =
@@ -25,9 +24,18 @@ interface SidebarProps {
   onSelectTab: (tab: AdminTab) => void;
   activeIncidentsCount: number;
   reviewQueueCount: number;
+  operatorName: string;
+  operatorEmail: string;
 }
 
-export function Sidebar({ currentTab, onSelectTab, activeIncidentsCount, reviewQueueCount }: SidebarProps) {
+export function Sidebar({
+  currentTab,
+  onSelectTab,
+  activeIncidentsCount,
+  reviewQueueCount,
+  operatorName,
+  operatorEmail,
+}: SidebarProps) {
   const navItems = [
     {
       id: 'command-center' as AdminTab,
@@ -79,9 +87,11 @@ export function Sidebar({ currentTab, onSelectTab, activeIncidentsCount, reviewQ
     <aside className="w-64 bg-[#0a0f1d] border-r border-slate-800/80 flex flex-col h-screen select-none">
       {/* Brand */}
       <div className="p-5 border-b border-slate-800/80 flex items-center space-x-3">
-        <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-600 to-purple-600 flex items-center justify-center shadow-lg shadow-indigo-500/20">
-          <Shield className="w-5 h-5 text-white" />
-        </div>
+        <img
+          src="/aegis-crest.png"
+          alt="Aegis Metropolis Emergency Crest"
+          className="w-12 h-12 rounded-xl object-contain shadow-lg shadow-cyan-500/20"
+        />
         <div>
           <h1 className="font-bold text-white tracking-wide text-base">AEGIS COMMAND</h1>
           <p className="text-[11px] font-medium text-indigo-400 uppercase tracking-wider">Multi-Agent Grid</p>
@@ -124,11 +134,16 @@ export function Sidebar({ currentTab, onSelectTab, activeIncidentsCount, reviewQ
       <div className="p-4 border-t border-slate-800/80 bg-[#070b14]">
         <div className="flex items-center space-x-3">
           <div className="w-8 h-8 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 flex items-center justify-center font-bold text-xs">
-            SA
+            {operatorName
+              .split(/\s+/)
+              .slice(0, 2)
+              .map((part) => part[0] || '')
+              .join('')
+              .toUpperCase()}
           </div>
           <div className="overflow-hidden">
-            <p className="text-xs font-semibold text-slate-200 truncate">Senior Admin</p>
-            <p className="text-[11px] text-slate-500 truncate">admin@aegis.gov</p>
+            <p className="text-xs font-semibold text-slate-200 truncate">{operatorName}</p>
+            <p className="text-[11px] text-slate-500 truncate">{operatorEmail}</p>
           </div>
         </div>
         <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500 border-t border-slate-800/60 pt-2">

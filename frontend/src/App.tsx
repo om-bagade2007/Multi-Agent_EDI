@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
 import {
-  ShieldAlert,
   Activity,
   Radio,
   PhoneCall,
@@ -45,9 +44,11 @@ export default function App() {
       {/* Header */}
       <header className="border-b border-slate-800 bg-slate-900/70 backdrop-blur-md sticky top-0 z-40 px-6 py-4 flex items-center justify-between">
         <div className="flex items-center space-x-3">
-          <div className="p-2.5 bg-red-600 rounded-xl shadow-lg shadow-red-600/30">
-            <ShieldAlert className="w-6 h-6 text-white animate-pulse" />
-          </div>
+          <img
+            src="/aegis-crest.png"
+            alt="Aegis Metropolis Emergency Crest"
+            className="h-12 w-12 rounded-xl object-contain shadow-lg shadow-cyan-500/20"
+          />
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-black tracking-tight text-white">AEGIS EMERGENCY</h1>

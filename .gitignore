@@ -68,8 +68,14 @@ serviceAccountKey*.json
 # Mobile (Expo / React Native)
 .expo/
 web-build/
-android/
-ios/
+mobile/android/
+mobile/ios/
+
+# Flutter tooling
+flutter_mobile/.dart_tool/
+flutter_mobile/.flutter-plugins
+flutter_mobile/.flutter-plugins-dependencies
+flutter_mobile/android/.kotlin/
 
 # Antigravity agent temp/scratch (keep artifacts clean)
 scratch/

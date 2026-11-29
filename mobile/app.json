@@ -4,10 +4,10 @@
     "slug": "aegis-emergency-mobile",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/aegis-crest.png",
     "userInterfaceStyle": "dark",
     "splash": {
-      "image": "./assets/splash.png",
+      "image": "./assets/aegis-crest.png",
       "resizeMode": "contain",
       "backgroundColor": "#0F172A"
     },
@@ -19,7 +19,7 @@
       "package": "gov.aegis.emergency",
       "usesCleartextTraffic": true,
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
+        "foregroundImage": "./assets/aegis-crest.png",
         "backgroundColor": "#0F172A"
       },
       "permissions": [
@@ -31,7 +31,7 @@
       ]
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/aegis-crest.png"
     },
     "extra": {
       "eas": {

@@ -393,6 +393,7 @@ export function createApp() {
         httpOnly: true,
         secure: config.env === 'production',
         sameSite: 'strict',
+        path: '/',
         maxAge: 15 * 60 * 1000, // 15 mins
       });
 
@@ -400,6 +401,7 @@ export function createApp() {
         httpOnly: true,
         secure: config.env === 'production',
         sameSite: 'strict',
+        path: '/',
         maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
       });
 
@@ -436,6 +438,7 @@ export function createApp() {
         httpOnly: true,
         secure: config.env === 'production',
         sameSite: 'strict',
+        path: '/',
         maxAge: 15 * 60 * 1000,
       });
 
@@ -443,6 +446,7 @@ export function createApp() {
         httpOnly: true,
         secure: config.env === 'production',
         sameSite: 'strict',
+        path: '/',
         maxAge: 7 * 24 * 60 * 60 * 1000,
       });
 
@@ -478,6 +482,7 @@ export function createApp() {
         httpOnly: true,
         secure: config.env === 'production',
         sameSite: 'strict',
+        path: '/',
         maxAge: 15 * 60 * 1000,
       });
 
@@ -485,6 +490,7 @@ export function createApp() {
         httpOnly: true,
         secure: config.env === 'production',
         sameSite: 'strict',
+        path: '/',
         maxAge: 7 * 24 * 60 * 60 * 1000,
       });
 
@@ -506,11 +512,13 @@ export function createApp() {
         httpOnly: true,
         secure: config.env === 'production',
         sameSite: 'strict',
+        path: '/',
       });
       res.clearCookie('refreshToken', {
         httpOnly: true,
         secure: config.env === 'production',
         sameSite: 'strict',
+        path: '/',
       });
 
       return res.json({ message: 'Logged out successfully' });
@@ -528,11 +536,13 @@ export function createApp() {
         httpOnly: true,
         secure: config.env === 'production',
         sameSite: 'strict',
+        path: '/',
       });
       res.clearCookie('refreshToken', {
         httpOnly: true,
         secure: config.env === 'production',
         sameSite: 'strict',
+        path: '/',
       });
 
       return res.json({ message: 'All active sessions terminated across all devices' });

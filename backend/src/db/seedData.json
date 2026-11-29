@@ -72,7 +72,7 @@
       "fullName": "Command Chief Sarah Connor",
       "phone": "+91-9800000001",
       "role": "ADMIN",
-      "is2FAEnabled": true,
+      "is2FAEnabled": false,
       "organizationId": null
     },
     {

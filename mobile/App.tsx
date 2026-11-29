@@ -5,6 +5,7 @@ import {
   View,
   SafeAreaView,
   TouchableOpacity,
+  Image,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 
@@ -46,6 +47,11 @@ export default function App() {
 
       {/* Top Application Bar */}
       <View style={styles.topBar}>
+        <Image
+          source={require('./assets/aegis-crest.png')}
+          style={styles.brandImage}
+          accessibilityLabel="Aegis Metropolis Emergency Crest"
+        />
         <View style={styles.brandGroup}>
           <Text style={styles.brandTitle}>AEGIS EMERGENCY</Text>
           <Text style={styles.brandSubtitle}>Central Autonomous Grid</Text>
@@ -189,6 +195,12 @@ const styles = StyleSheet.create({
   },
   brandGroup: {
     flex: 1,
+  },
+  brandImage: {
+    width: 42,
+    height: 42,
+    marginRight: 10,
+    borderRadius: 8,
   },
   brandTitle: {
     fontSize: 16,
