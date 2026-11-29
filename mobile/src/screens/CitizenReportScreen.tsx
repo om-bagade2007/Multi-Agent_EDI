@@ -9,9 +9,9 @@ import {
   Alert,
   Modal,
 } from 'react-native';
-import { mobileApi } from '../services/api.js';
-import { offlineStorage } from '../services/offlineStorage.js';
-import { notificationService } from '../services/notificationService.js';
+import { mobileApi } from '../services/api';
+import { offlineStorage } from '../services/offlineStorage';
+import { notificationService } from '../services/notificationService';
 
 interface CitizenReportScreenProps {
   initialType?: string;

@@ -7,7 +7,7 @@ import {
   TouchableOpacity,
   Alert,
 } from 'react-native';
-import { mobileApi } from '../services/api.js';
+import { mobileApi } from '../services/api';
 
 interface HospitalBedUpdateScreenProps {
   hospitalId?: string;

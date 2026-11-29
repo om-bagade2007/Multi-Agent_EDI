@@ -7,8 +7,9 @@ import {
   ScrollView,
   Alert,
 } from 'react-native';
-import { mobileApi } from '../services/api.js';
-import { notificationService } from '../services/notificationService.js';
+import { mobileApi } from '../services/api';
+import { notificationService } from '../services/notificationService';
+import { offlineStorage } from '../services/offlineStorage';
 
 interface CitizenHomeScreenProps {
   onNavigateToReport: (initialType?: string) => void;
@@ -27,13 +28,18 @@ export const CitizenHomeScreen: React.FC<CitizenHomeScreenProps> = ({
   // One-tap SOS trigger with instant emergency dispatch
   const handleOneTapSos = async () => {
     setIsSubmittingSos(true);
+    const location = {
+      latitude: 18.5304,
+      longitude: 73.8567,
+      address: 'Current Citizen Location (Auto-Detected GPS)',
+    };
     try {
       // Auto-detect GPS (Aegis Central Metropolis simulated centroid)
-      const location = {
-        latitude: 18.5304,
-        longitude: 73.8567,
-        address: 'Current Citizen Location (Auto-Detected GPS)',
-      };
+      // Location locked
+
+
+
+
 
       const result = await mobileApi.submitIncident({
         type: 'MEDICAL_EMERGENCY',
@@ -69,7 +75,26 @@ export const CitizenHomeScreen: React.FC<CitizenHomeScreenProps> = ({
         ]
       );
     } catch (err: any) {
-      Alert.alert('Offline Mode Engaged', 'Could not reach central server. Emergency SMS fallback generated.');
+      offlineStorage.queueReport({
+        type: 'MEDICAL_EMERGENCY',
+        description: 'ONE-TAP SOS TRIGGERED FROM MOBILE DEVICE. Immediate multi-agency emergency response required.',
+        severity: 5,
+        latitude: location.latitude,
+        longitude: location.longitude,
+      });
+
+      const sms = offlineStorage.generateSmsFallback({
+        type: 'MEDICAL_EMERGENCY',
+        severity: 5,
+        latitude: location.latitude,
+        longitude: location.longitude,
+        description: 'ONE-TAP SOS TRIGGERED FROM MOBILE DEVICE',
+      });
+
+      Alert.alert(
+        'Offline SOS Queued & SMS Fallback',
+        `Network unreachable. SOS report has been saved to offline queue.\n\nSMS fallback generated to ${sms.recipient}:\n"${sms.body}"`
+      );
     } finally {
       setIsSubmittingSos(false);
     }

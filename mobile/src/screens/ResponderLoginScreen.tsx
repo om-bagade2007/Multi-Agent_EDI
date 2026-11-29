@@ -8,7 +8,7 @@ import {
   ScrollView,
   Alert,
 } from 'react-native';
-import { mobileApi } from '../services/api.js';
+import { mobileApi } from '../services/api';
 
 interface ResponderLoginScreenProps {
   onLoginSuccess: (session: any) => void;
@@ -28,7 +28,14 @@ export const ResponderLoginScreen: React.FC<ResponderLoginScreenProps> = ({
     setLoading(true);
     try {
       const result = await mobileApi.loginResponder(idToUse, password);
-      onLoginSuccess(result.session);
+      const session = result.session || {
+        unitId: result.unitId || result.user?.organizationId || idToUse,
+        role: result.role || result.user?.role || 'RESPONDER',
+        callSign: result.callSign || result.user?.callSign || result.user?.fullName || idToUse,
+        user: result.user,
+        token: result.accessToken || result.token,
+      };
+      onLoginSuccess(session);
     } catch (err: any) {
       Alert.alert('Authentication Failed', err.message || 'Check identifier or role credentials');
     } finally {

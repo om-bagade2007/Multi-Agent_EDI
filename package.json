@@ -8,7 +8,8 @@
     "backend",
     "agents",
     "frontend",
-    "admin"
+    "admin",
+    "mobile"
   ],
   "scripts": {
     "test:phase1": "node --import tsx/esm backend/src/test-phase1.ts || npx tsx backend/src/test-phase1.ts",
@@ -38,5 +39,8 @@
   "license": "ISC",
   "dependencies": {
     "helmet": "^8.3.0"
+  },
+  "overrides": {
+    "react-native": "0.74.5"
   }
 }

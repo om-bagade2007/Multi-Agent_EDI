@@ -1,11 +1,20 @@
+import { Platform } from 'react-native';
 import { io, Socket } from 'socket.io-client';
 import { secureStorage } from './secureStorage';
 
 // Configurable backend URL: supports local web preview, physical devices via IP, or Android emulator
-export const API_BASE_URL =
-  typeof process !== 'undefined' && process.env?.EXPO_PUBLIC_API_URL
+const getInitialBaseUrl = () => {
+  const envUrl = typeof process !== 'undefined' && process.env?.EXPO_PUBLIC_API_URL
     ? process.env.EXPO_PUBLIC_API_URL
     : 'http://localhost:5000';
+
+  if (Platform.OS === 'android' && (envUrl.includes('localhost') || envUrl.includes('127.0.0.1'))) {
+    return envUrl.replace('localhost', '10.0.2.2').replace('127.0.0.1', '10.0.2.2');
+  }
+  return envUrl;
+};
+
+export const API_BASE_URL = getInitialBaseUrl();
 
 class MobileApiService {
   private socket: Socket | null = null;
@@ -127,7 +136,15 @@ class MobileApiService {
             sessionId: data.sessionId,
             user: data.user,
           });
-          return { ...data, unitId: data.user?.organizationId || identifier };
+          const unitId = data.user?.organizationId || identifier;
+          const session = {
+            unitId,
+            role: data.user?.role || 'RESPONDER',
+            callSign: data.user?.callSign || data.user?.fullName || identifier,
+            user: data.user,
+            token: data.accessToken,
+          };
+          return { ...data, unitId, session };
         }
       }
     } catch {
@@ -144,12 +161,13 @@ class MobileApiService {
       throw new Error(err.error || 'Responder login failed');
     }
     const legacyData = await legacyRes.json();
-    if (legacyData.token) {
+    const token = legacyData.token || legacyData.session?.token;
+    if (token) {
       await secureStorage.saveAuthSession({
-        accessToken: legacyData.token,
-        refreshToken: legacyData.token,
+        accessToken: token,
+        refreshToken: token,
         sessionId: `sess-${Date.now()}`,
-        user: legacyData.responder,
+        user: legacyData.responder || legacyData.session,
       });
     }
     return legacyData;

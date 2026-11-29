@@ -109,3 +109,4 @@ fs.writeFileSync(path.join(assetsDir, 'adaptive-icon.png'), createPng(512, 512, 
 fs.writeFileSync(path.join(assetsDir, 'splash.png'), createPng(512, 512, iconPixel));
 fs.writeFileSync(path.join(assetsDir, 'favicon.png'), createPng(48, 48, iconPixel));
 console.log('Mobile assets successfully generated in mobile/assets!');
+

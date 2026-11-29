@@ -8,14 +8,14 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 
-import { CitizenHomeScreen } from './src/screens/CitizenHomeScreen.js';
-import { CitizenReportScreen } from './src/screens/CitizenReportScreen.js';
-import { CitizenTrackingScreen } from './src/screens/CitizenTrackingScreen.js';
-import { NearbyHospitalsScreen } from './src/screens/NearbyHospitalsScreen.js';
-import { ResponderLoginScreen } from './src/screens/ResponderLoginScreen.js';
-import { ResponderDashboardScreen } from './src/screens/ResponderDashboardScreen.js';
-import { HospitalBedUpdateScreen } from './src/screens/HospitalBedUpdateScreen.js';
-import { notificationService, PushNotificationMessage } from './src/services/notificationService.js';
+import { CitizenHomeScreen } from './src/screens/CitizenHomeScreen';
+import { CitizenReportScreen } from './src/screens/CitizenReportScreen';
+import { CitizenTrackingScreen } from './src/screens/CitizenTrackingScreen';
+import { NearbyHospitalsScreen } from './src/screens/NearbyHospitalsScreen';
+import { ResponderLoginScreen } from './src/screens/ResponderLoginScreen';
+import { ResponderDashboardScreen } from './src/screens/ResponderDashboardScreen';
+import { HospitalBedUpdateScreen } from './src/screens/HospitalBedUpdateScreen';
+import { notificationService, PushNotificationMessage } from './src/services/notificationService';
 
 export default function App() {
   const [appMode, setAppMode] = useState<'CITIZEN' | 'RESPONDER'>('CITIZEN');
@@ -120,7 +120,7 @@ export default function App() {
           />
         ) : isBedUpdaterOpen ? (
           <HospitalBedUpdateScreen
-            hospitalId={responderSession.organizationId || 'hosp-001'}
+            hospitalId={responderSession?.organizationId || responderSession?.unitId || 'hosp-001'}
             onBack={() => setIsBedUpdaterOpen(false)}
           />
         ) : (

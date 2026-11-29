@@ -43,6 +43,29 @@ class OfflineStorageManager {
   }
 
   /**
+   * Attempts to sync all queued reports when connection is restored
+   */
+  public async syncPendingQueue(
+    submitFn: (item: QueuedIncident) => Promise<any>
+  ): Promise<{ syncedCount: number; failedCount: number }> {
+    let syncedCount = 0;
+    let failedCount = 0;
+    const remaining: QueuedIncident[] = [];
+
+    for (const item of this.queue) {
+      try {
+        await submitFn(item);
+        syncedCount++;
+      } catch {
+        remaining.push(item);
+        failedCount++;
+      }
+    }
+    this.queue = remaining;
+    return { syncedCount, failedCount };
+  }
+
+  /**
    * Generates standardized Emergency SMS fallback string
    * Format: AEGIS SOS [TYPE] [SEV] [LAT,LNG] [DESC]
    */

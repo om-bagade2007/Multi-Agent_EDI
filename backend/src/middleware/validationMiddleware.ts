@@ -175,6 +175,7 @@ export const IncidentSubmissionSchema = z.object({
     'FLOOD',
     'EARTHQUAKE',
     'CRIME_IN_PROGRESS',
+    'CRIME_VIOLENT',
     'CIVIL_DISTURBANCE',
     'MASS_CASUALTY',
     'OTHER',

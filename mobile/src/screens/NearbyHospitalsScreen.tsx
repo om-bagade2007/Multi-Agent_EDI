@@ -8,7 +8,7 @@ import {
   ActivityIndicator,
   Alert,
 } from 'react-native';
-import { mobileApi } from '../services/api.js';
+import { mobileApi } from '../services/api';
 
 interface NearbyHospitalsScreenProps {
   onBack: () => void;

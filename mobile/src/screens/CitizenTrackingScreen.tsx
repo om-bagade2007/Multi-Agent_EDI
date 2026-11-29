@@ -8,7 +8,7 @@ import {
   ActivityIndicator,
   Alert,
 } from 'react-native';
-import { mobileApi } from '../services/api.js';
+import { mobileApi } from '../services/api';
 
 interface CitizenTrackingScreenProps {
   incidentIdOrTracking: string;
@@ -196,7 +196,7 @@ export const CitizenTrackingScreen: React.FC<CitizenTrackingScreenProps> = ({
 
               <View style={styles.unitDetails}>
                 <Text style={styles.unitDetailText}>
-                  Distance: <strong>{alloc.distanceKm || 2.4} km</strong> &bull; Status: <strong style={{ color: '#10B981' }}>{alloc.status || 'EN_ROUTE'}</strong>
+                  Distance: <Text style={{ fontWeight: 'bold' }}>{alloc.distanceKm || 2.4} km</Text> • Status: <Text style={{ fontWeight: 'bold', color: '#10B981' }}>{alloc.status || 'EN_ROUTE'}</Text>
                 </Text>
                 {alloc.destinationHospitalName && (
                   <Text style={styles.receivingHospitalText}>

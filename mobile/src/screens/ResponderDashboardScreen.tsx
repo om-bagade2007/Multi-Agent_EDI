@@ -9,7 +9,7 @@ import {
   Alert,
   Switch,
 } from 'react-native';
-import { mobileApi } from '../services/api.js';
+import { mobileApi } from '../services/api';
 
 interface ResponderDashboardScreenProps {
   session: any;
@@ -150,10 +150,10 @@ export const ResponderDashboardScreen: React.FC<ResponderDashboardScreenProps> =
       <View style={styles.header}>
         <View>
           <View style={styles.roleBadge}>
-            <Text style={styles.roleText}>{session.role} TERMINAL</Text>
+            <Text style={styles.roleText}>{session?.role || 'RESPONDER'} TERMINAL</Text>
           </View>
-          <Text style={styles.callSignText}>{session.callSign}</Text>
-          <Text style={styles.unitIdText}>Unit ID: {session.unitId}</Text>
+          <Text style={styles.callSignText}>{session?.callSign || session?.unitId || 'RESPONDER UNIT'}</Text>
+          <Text style={styles.unitIdText}>Unit ID: {session?.unitId || 'ACTIVE'}</Text>
         </View>
 
         <TouchableOpacity style={styles.logoutButton} onPress={onLogout}>
@@ -217,7 +217,7 @@ export const ResponderDashboardScreen: React.FC<ResponderDashboardScreenProps> =
             <Text style={styles.locationLabel}>TARGET SCENE LOCATION</Text>
             <Text style={styles.locationAddress}>📍 {assignment.sceneLocation.address}</Text>
             <Text style={styles.locationMetrics}>
-              Distance: <strong>{assignment.distanceKm} km</strong> &bull; Lead ETA: <strong>{assignment.estimatedArrivalMinutes} min</strong>
+              Distance: <Text style={{ fontWeight: 'bold' }}>{assignment.distanceKm} km</Text> • Lead ETA: <Text style={{ fontWeight: 'bold' }}>{assignment.estimatedArrivalMinutes} min</Text>
             </Text>
           </View>
 
