@@ -9,6 +9,7 @@ import {
   Shield,
   LifeBuoy,
   MapPin,
+  Download,
 } from 'lucide-react';
 import { buildApiUrl } from './config.js';
 import { IncidentReportForm } from './components/IncidentReportForm.js';
@@ -63,6 +64,18 @@ export default function App() {
 
         {/* Action Controls & Navigation */}
         <div className="flex items-center space-x-3">
+          {/* Android APK Download */}
+          <a
+            href="https://github.com/om-bagade2007/Multi-Agent_EDI/releases/latest/download/aegis-citizen.apk"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hidden sm:flex items-center space-x-2 bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 text-xs font-semibold px-3.5 py-2 rounded-lg border border-cyan-500/40 transition"
+            title="Download Aegis Citizen Android APK"
+          >
+            <Download className="w-4 h-4" />
+            <span>Android APK</span>
+          </a>
+
           {/* Review Queue Toggle */}
           <button
             type="button"

@@ -119,6 +119,9 @@ npm run dev:admin
 ### Flutter Citizen App (`flutter_mobile/`)
 The Flutter app connects by default to the live Render cloud backend (`https://aegis-backend-s1fu.onrender.com`). You can switch between **Live Cloud (Render)**, **Emulator (`10.0.2.2`)**, and **USB (`127.0.0.1`)** directly from the **Server** screen.
 
+- **Android APK Download (GitHub Releases):** Automatically built via [.github/workflows/build-citizen-apk.yml](.github/workflows/build-citizen-apk.yml) and published at:
+  `https://github.com/om-bagade2007/Multi-Agent_EDI/releases/latest/download/aegis-citizen.apk`
+
 To run against a local backend on an Android emulator:
 ```powershell
 cd flutter_mobile
