@@ -298,5 +298,11 @@ CREATE TABLE IF NOT EXISTS password_resets (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE INDEX IF NOT EXISTS idx_incidents_dup_lookup ON incidents(type, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_allocations_resource_active ON allocations(resource_id, status, dispatched_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_hash ON refresh_tokens(token_hash);
+
+
 
 

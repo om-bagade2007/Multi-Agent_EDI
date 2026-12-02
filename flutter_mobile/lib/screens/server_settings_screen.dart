@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../models.dart';
 import '../services/api_client.dart';
 
 class ServerSettingsScreen extends StatefulWidget {
@@ -7,10 +8,14 @@ class ServerSettingsScreen extends StatefulWidget {
     super.key,
     required this.api,
     required this.onUrlChanged,
+    this.session,
+    this.onSignedOut,
   });
 
   final AegisApi api;
   final VoidCallback onUrlChanged;
+  final CitizenSession? session;
+  final VoidCallback? onSignedOut;
 
   @override
   State<ServerSettingsScreen> createState() => _ServerSettingsScreenState();
@@ -20,6 +25,7 @@ class _ServerSettingsScreenState extends State<ServerSettingsScreen> {
   final _urlController = TextEditingController();
   bool _loading = true;
   bool _checking = false;
+  bool _signingOut = false;
   String? _message;
   bool _connected = false;
 
@@ -80,109 +86,181 @@ class _ServerSettingsScreenState extends State<ServerSettingsScreen> {
     }
   }
 
+  Future<void> _signOut() async {
+    setState(() => _signingOut = true);
+    try {
+      await widget.api.logoutCitizen();
+      if (!mounted) return;
+      widget.onSignedOut?.call();
+    } finally {
+      if (mounted) setState(() => _signingOut = false);
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      leading: Padding(
-        padding: const EdgeInsets.all(8),
-        child: Image.asset('assets/aegis-crest.png', fit: BoxFit.contain),
-      ),
-      title: const Text('Server connection'),
-    ),
-    body: ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        const Text(
-          'Connect this app to your Aegis backend',
-          style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
-        ),
-        const SizedBox(height: 8),
-        const Text(
-          'The backend must be running, and the phone must be able to reach the computer hosting it.',
-        ),
-        const SizedBox(height: 20),
-        TextField(
-          controller: _urlController,
-          enabled: !_loading && !_checking,
-          keyboardType: TextInputType.url,
-          autocorrect: false,
-          textInputAction: TextInputAction.done,
-          onSubmitted: (_) => _checking ? null : _saveAndCheck(),
-          decoration: const InputDecoration(
-            labelText: 'Backend URL',
-            hintText: 'http://192.168.1.20:5000',
-            prefixIcon: Icon(Icons.link),
-          ),
-        ),
-        const SizedBox(height: 12),
-        FilledButton.icon(
-          onPressed: _loading || _checking ? null : _saveAndCheck,
-          icon: _checking
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.wifi_tethering),
-          label: Text(_checking ? 'Checking…' : 'Save and test connection'),
-        ),
-        if (_message != null) ...[
-          const SizedBox(height: 14),
-          Card(
-            child: ListTile(
-              leading: Icon(
-                _connected ? Icons.check_circle : Icons.info_outline,
-                color: _connected ? Colors.greenAccent : Colors.amber,
+  Widget build(BuildContext context) {
+    final session = widget.session;
+    return Scaffold(
+      appBar: AppBar(
+        leading: Navigator.of(context).canPop()
+            ? null
+            : Padding(
+                padding: const EdgeInsets.all(8),
+                child: Image.asset(
+                  'assets/aegis-crest.png',
+                  fit: BoxFit.contain,
+                ),
               ),
-              title: Text(_message!),
+        title: Text(session == null ? 'Server connection' : 'Account & Server'),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          if (session != null) ...[
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const CircleAvatar(
+                          backgroundColor: Color(0xFF1E3A8A),
+                          child: Icon(Icons.person, color: Colors.white),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                session.user.fullName,
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
+                              Text(
+                                session.user.email,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Chip(label: Text('CITIZEN')),
+                      ],
+                    ),
+                    if (session.user.phone.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Text('Phone: ${session.user.phone}'),
+                    ],
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: _signingOut ? null : _signOut,
+                        icon: const Icon(Icons.logout),
+                        label: Text(
+                          _signingOut ? 'Signing out...' : 'Sign out',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
+          ],
+          const Text(
+            'Connect this app to your Aegis backend',
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'The backend must be running, and the phone must be able to reach the computer hosting it.',
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _urlController,
+            enabled: !_loading && !_checking,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _checking ? null : _saveAndCheck(),
+            decoration: const InputDecoration(
+              labelText: 'Backend URL',
+              hintText: 'http://192.168.1.20:5000',
+              prefixIcon: Icon(Icons.link),
+            ),
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: _loading || _checking ? null : _saveAndCheck,
+            icon: _checking
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.wifi_tethering),
+            label: Text(_checking ? 'Checking…' : 'Save and test connection'),
+          ),
+          if (_message != null) ...[
+            const SizedBox(height: 14),
+            Card(
+              child: ListTile(
+                leading: Icon(
+                  _connected ? Icons.check_circle : Icons.info_outline,
+                  color: _connected ? Colors.greenAccent : Colors.amber,
+                ),
+                title: Text(_message!),
+              ),
+            ),
+          ],
+          const SizedBox(height: 24),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Using a USB-connected Android phone',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Start the backend on your computer, then run this in another PowerShell window:',
+                  ),
+                  const SizedBox(height: 8),
+                  const SelectableText('adb reverse tcp:5000 tcp:5000'),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Set the URL above to http://127.0.0.1:5000 and tap “Save and test connection”.',
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Using the same Wi-Fi network',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Use your computer’s Wi-Fi IPv4 address and port 5000, for example http://192.168.1.20:5000. Do not use 10.0.2.2 on a physical phone; that address is only for the Android emulator. Allow port 5000 through the computer firewall if prompted.',
+                  ),
+                ],
+              ),
             ),
           ),
         ],
-        const SizedBox(height: 24),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Using a USB-connected Android phone',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Start the backend on your computer, then run this in another PowerShell window:',
-                ),
-                const SizedBox(height: 8),
-                const SelectableText('adb reverse tcp:5000 tcp:5000'),
-                const SizedBox(height: 8),
-                const Text(
-                  'Set the URL above to http://127.0.0.1:5000 and tap “Save and test connection”.',
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Using the same Wi-Fi network',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Use your computer’s Wi-Fi IPv4 address and port 5000, for example http://192.168.1.20:5000. Do not use 10.0.2.2 on a physical phone; that address is only for the Android emulator. Allow port 5000 through the computer firewall if prompted.',
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }

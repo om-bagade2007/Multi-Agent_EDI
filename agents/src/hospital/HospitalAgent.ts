@@ -25,22 +25,24 @@ export interface HospitalRankingResult {
   matchReasons: string[];
 }
 
+export interface HospitalAgentDelegates {
+  queryHospitals?: () => Promise<Hospital[]> | Hospital[];
+  queryAmbulances?: () => Promise<Ambulance[]> | Ambulance[];
+  reserveBed?: (hospitalId: string, isIcu: boolean) => Promise<boolean> | boolean;
+  assignAmbulance?: (ambulanceId: string, incidentId: string) => Promise<boolean> | boolean;
+}
+
 export class HospitalAgent extends BaseAgent {
   // Direct database query delegates injected to maintain agent independence
-  private dbQueryHospitals?: () => Hospital[];
-  private dbQueryAmbulances?: () => Ambulance[];
-  private dbReserveBed?: (hospitalId: string, isIcu: boolean) => boolean;
-  private dbAssignAmbulance?: (ambulanceId: string, incidentId: string) => boolean;
+  private dbQueryHospitals?: () => Promise<Hospital[]> | Hospital[];
+  private dbQueryAmbulances?: () => Promise<Ambulance[]> | Ambulance[];
+  private dbReserveBed?: (hospitalId: string, isIcu: boolean) => Promise<boolean> | boolean;
+  private dbAssignAmbulance?: (ambulanceId: string, incidentId: string) => Promise<boolean> | boolean;
 
   constructor(
     publisher: AgentBusPublisher,
     subscriber: AgentBusSubscriber,
-    delegates?: {
-      queryHospitals?: () => Hospital[];
-      queryAmbulances?: () => Ambulance[];
-      reserveBed?: (hospitalId: string, isIcu: boolean) => boolean;
-      assignAmbulance?: (ambulanceId: string, incidentId: string) => boolean;
-    }
+    delegates?: HospitalAgentDelegates
   ) {
     super('HOSPITAL', publisher, subscriber);
     if (delegates) {
@@ -51,12 +53,7 @@ export class HospitalAgent extends BaseAgent {
     }
   }
 
-  public setDatabaseDelegates(delegates: {
-    queryHospitals: () => Hospital[];
-    queryAmbulances: () => Ambulance[];
-    reserveBed: (hospitalId: string, isIcu: boolean) => boolean;
-    assignAmbulance: (ambulanceId: string, incidentId: string) => boolean;
-  }) {
+  public setDatabaseDelegates(delegates: Required<HospitalAgentDelegates>) {
     this.dbQueryHospitals = delegates.queryHospitals;
     this.dbQueryAmbulances = delegates.queryAmbulances;
     this.dbReserveBed = delegates.reserveBed;
@@ -65,11 +62,15 @@ export class HospitalAgent extends BaseAgent {
 
   protected registerEventSubscriptions(): void {
     // 1. Listen for parallel RESOURCE_REQUEST directed to HOSPITAL
-    this.subscribeToBus(AgentEventType.RESOURCE_REQUEST, async (envelope: MessageEnvelope<ResourceRequestPayload>) => {
-      if (envelope.payload.targetAgent === 'HOSPITAL') {
-        await this.handleResourceRequest(envelope);
-      }
-    });
+    this.subscribeToBus(
+      AgentEventType.RESOURCE_REQUEST,
+      async (envelope: MessageEnvelope<ResourceRequestPayload>) => {
+        if (envelope.payload.targetAgent === 'HOSPITAL') {
+          await this.handleResourceRequest(envelope);
+        }
+      },
+      { consumerGroup: 'AGENT:HOSPITAL' }
+    );
 
     // 2. Listen for external BED_COUNT_UPDATED events
     this.subscribeToBus(AgentEventType.BED_COUNT_UPDATED, (envelope: MessageEnvelope<BedCountUpdatedPayload>) => {
@@ -267,8 +268,8 @@ export class HospitalAgent extends BaseAgent {
     console.log(`[Hospital Agent] Analyzing medical resource request for Incident ${incidentId} (Severity: ${severity})...`);
 
     // Retrieve hospitals and ambulances via delegates or fallback
-    let hospitals = this.dbQueryHospitals ? this.dbQueryHospitals() : [];
-    let ambulances = this.dbQueryAmbulances ? this.dbQueryAmbulances() : [];
+    let hospitals = this.dbQueryHospitals ? await this.dbQueryHospitals() : [];
+    let ambulances = this.dbQueryAmbulances ? await this.dbQueryAmbulances() : [];
 
     // Standalone fallback if database delegates were not injected
     if (hospitals.length === 0) {
@@ -345,18 +346,60 @@ export class HospitalAgent extends BaseAgent {
       return;
     }
 
-    const selectedHospitalMatch = rankedHospitals[0];
+    // 1. Atomically reserve bed across ranked hospitals (retrying if another concurrent dispatch took the last bed)
+    const isIcuNeeded = severity >= 4;
+    let selectedHospitalMatch = rankedHospitals[0];
+    if (this.dbReserveBed) {
+      let reserved = false;
+      for (const candidate of rankedHospitals) {
+        if (await this.dbReserveBed(candidate.hospital.id, isIcuNeeded)) {
+          selectedHospitalMatch = candidate;
+          reserved = true;
+          break;
+        }
+      }
+      if (!reserved) {
+        console.warn(`[Hospital Agent] Concurrent bed reservation exhausted beds for Incident ${incidentId}!`);
+        await this.emitEvent(AgentEventType.RESOURCE_UNAVAILABLE, 'MASTER', incidentId, severity, {
+          incidentId,
+          agentRole: 'HOSPITAL',
+          requestedResourceKind: 'HOSPITAL_BED',
+          requestedCount: 1,
+          availableCount: 0,
+          reason: 'Zero regional hospital beds available after concurrent reservation attempts',
+          suggestedEscalation: true,
+        } as ResourceUnavailablePayload);
+        return;
+      }
+    }
     const destinationHospital = selectedHospitalMatch.hospital;
 
-    // 2. Select closest ambulance
-    const ambulanceMatch = this.selectNearestAmbulance(
-      ambulances,
-      location.latitude,
-      location.longitude,
-      severity
-    );
+    // 2. Select and atomically claim closest available ambulance (retrying if claimed concurrently)
+    let remainingAmbulances = [...ambulances];
+    let assignedAmbulance: Ambulance | null = null;
+    while (remainingAmbulances.length > 0) {
+      const candidateMatch = this.selectNearestAmbulance(
+        remainingAmbulances,
+        location.latitude,
+        location.longitude,
+        severity
+      );
+      if (!candidateMatch) break;
 
-    if (!ambulanceMatch) {
+      if (!this.dbAssignAmbulance) {
+        assignedAmbulance = candidateMatch.ambulance;
+        break;
+      }
+
+      const claimed = await this.dbAssignAmbulance(candidateMatch.ambulance.id, incidentId);
+      if (claimed) {
+        assignedAmbulance = candidateMatch.ambulance;
+        break;
+      }
+      remainingAmbulances = remainingAmbulances.filter((a) => a.id !== candidateMatch.ambulance.id);
+    }
+
+    if (!assignedAmbulance) {
       console.warn(`[Hospital Agent] NO AMBULANCES AVAILABLE for Incident ${incidentId}!`);
       const unavailablePayload: ResourceUnavailablePayload = {
         incidentId,
@@ -378,8 +421,6 @@ export class HospitalAgent extends BaseAgent {
       return;
     }
 
-    const assignedAmbulance = ambulanceMatch.ambulance;
-
     // 3. Calculate full 2-leg route
     const route = this.calculateCompleteRoute(
       assignedAmbulance.location.latitude,
@@ -389,15 +430,6 @@ export class HospitalAgent extends BaseAgent {
       destinationHospital.location.latitude,
       destinationHospital.location.longitude
     );
-
-    // 4. Atomically reserve bed and mark ambulance assigned
-    const isIcuNeeded = severity >= 4;
-    if (this.dbReserveBed) {
-      this.dbReserveBed(destinationHospital.id, isIcuNeeded);
-    }
-    if (this.dbAssignAmbulance) {
-      this.dbAssignAmbulance(assignedAmbulance.id, incidentId);
-    }
 
     this.allocatedResourcesCount++;
 

@@ -13,17 +13,24 @@ export const config = {
   env: process.env.NODE_ENV || 'development',
   port: parseInt(process.env.PORT || '5000', 10),
   host: process.env.HOST || '0.0.0.0',
-  corsOrigins: (process.env.CORS_ORIGIN || 'http://localhost:3000,http://localhost:3001').split(','),
+  corsOrigins: (process.env.CORS_ORIGIN || 'http://localhost:3000,http://localhost:3001')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean),
 
   db: {
     provider: (process.env.DB_PROVIDER || 'sqlite') as 'postgres' | 'sqlite',
     url: process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/emergency_db',
     sqlitePath: process.env.SQLITE_DB_PATH || path.resolve(__dirname, '../../emergency.db'),
+    poolMax: parseInt(process.env.DB_POOL_MAX || '20', 10),
+    ssl: process.env.DB_SSL === 'true',
+    cloudSqlInstance: process.env.CLOUD_SQL_CONNECTION_NAME || '',
   },
 
   eventBus: {
     type: (process.env.EVENT_BUS_TYPE || 'in-memory') as 'in-memory' | 'redis',
     redisUrl: process.env.REDIS_URL || 'redis://localhost:6379',
+    channelPrefix: process.env.REDIS_CHANNEL_PREFIX || 'aegis',
   },
 
   jwt: {
@@ -38,6 +45,9 @@ export const config = {
     lockoutMaxAttempts: parseInt(process.env.LOCKOUT_MAX_ATTEMPTS || '5', 10),
     lockoutDurationMinutes: parseInt(process.env.LOCKOUT_DURATION_MINUTES || '15', 10),
     enforceHttps: process.env.ENFORCE_HTTPS === 'true',
+    cookieSameSite: (['strict', 'lax', 'none'].includes((process.env.COOKIE_SAME_SITE || '').toLowerCase())
+      ? (process.env.COOKIE_SAME_SITE || '').toLowerCase()
+      : 'strict') as 'strict' | 'lax' | 'none',
     captchaSecret: process.env.CAPTCHA_SECRET_KEY || 'test-dev-captcha-secret-key-aegis',
     captchaEnabled: process.env.CAPTCHA_ENABLED === 'true',
     rateLimits: {
@@ -64,10 +74,18 @@ export const config = {
   },
 
   city: {
-    name: process.env.CITY_NAME || 'Aegis Metropolis',
+    name: process.env.CITY_NAME || 'Pune (PMC + PCMC)',
+    coverageMode: (process.env.COVERAGE_BOUNDARY_MODE || 'PMC_PCMC') as 'PMC_PCMC' | 'RADIUS',
     centerLat: parseFloat(process.env.CITY_CENTER_LAT || '18.52043'),
     centerLng: parseFloat(process.env.CITY_CENTER_LNG || '73.856743'),
     radiusKm: parseFloat(process.env.CITY_RADIUS_KM || '25'),
+  },
+
+  storage: {
+    provider: (process.env.STORAGE_PROVIDER || (process.env.GCS_BUCKET_NAME ? 'gcs' : 'local')) as 'gcs' | 'local',
+    gcsBucketName: process.env.GCS_BUCKET_NAME || '',
+    gcsPrefix: (process.env.GCS_UPLOAD_PREFIX || 'evidence').replace(/^\/+|\/+$/g, ''),
+    localUploadDir: process.env.LOCAL_UPLOAD_DIR || path.resolve(process.cwd(), 'uploads/evidence'),
   },
 };
 

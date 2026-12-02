@@ -16,6 +16,7 @@
  * 12. Automated Secret Scanning: Zero hardcoded credentials in codebase
  */
 
+import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { db } from './db/index.js';
@@ -57,7 +58,7 @@ async function runPhase10Tests() {
 
   // Seed fresh database state
   console.log('\n--- 1. Initializing & Seeding System Database ---');
-  seedDatabase();
+  await seedDatabase();
   console.log('  [PASS] Database seeded with roles, users, facilities, and fleets');
 
   // Start ephemeral test server
@@ -396,7 +397,108 @@ async function runPhase10Tests() {
     });
     check('Secure upload endpoint returns HTTP 200 for validated file', uploadApiRes.status === 200);
     const uploadPayload = await uploadApiRes.json();
-    check('Returns secure CDN evidence URL', uploadPayload.url.startsWith('https://cdn.aegis.gov/evidence/evidence-'));
+    check('Returns private backend evidence path', uploadPayload.url.startsWith('/api/evidence/evidence-'));
+
+    // F: Unauthenticated private evidence download must be blocked (HTTP 401)
+    const unauthDownloadRes = await fetch(`${baseUrl}${uploadPayload.url}`);
+    check('Unauthenticated evidence download is blocked (HTTP 401)', unauthDownloadRes.status === 401);
+
+    // G: Authenticated staff download retrieves exact private evidence bytes
+    const staffLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'staff.central@hospital.aegis.gov',
+        password: 'emergency123',
+      }),
+    });
+    const staffLoginPayload = await staffLoginRes.json();
+    const staffToken = staffLoginPayload.accessToken as string;
+    check('Staff login for private evidence test succeeds', Boolean(staffToken));
+
+    const authDownloadRes = await fetch(`${baseUrl}${uploadPayload.url}`, {
+      headers: { Authorization: `Bearer ${staffToken}` },
+    });
+    check('Authenticated evidence download succeeds (HTTP 200)', authDownloadRes.status === 200);
+    check(
+      'Downloaded evidence preserves MIME content type',
+      (authDownloadRes.headers.get('content-type') || '').includes('image/jpeg')
+    );
+    const downloadedBuf = Buffer.from(await authDownloadRes.arrayBuffer());
+    check('Downloaded evidence bytes match uploaded buffer', downloadedBuf.equals(genuineJpegBuffer));
+
+    // H: Incident creation accepts validated internal evidence path without triggering SSRF block
+    incidentRateLimiter.clearAll();
+    const internalMediaIncidentRes = await fetch(`${baseUrl}/api/incidents`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'TRAFFIC_ACCIDENT',
+        description: 'Collision with verified uploaded evidence photo',
+        severity: 3,
+        location: { latitude: 18.5204, longitude: 73.8567 },
+        mediaUrls: [uploadPayload.url],
+        submittedVia: 'WEB_PORTAL',
+      }),
+    });
+    check(
+      'Incident creation accepts internal private evidence path (HTTP 201)',
+      internalMediaIncidentRes.status === 201
+    );
+
+    // I: Citizen login and personal complaints scoping (?mine=true)
+    const citizenLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'citizen.user@aegis.gov',
+        password: 'emergency123',
+      }),
+    });
+    const citizenLoginPayload = await citizenLoginRes.json();
+    const citizenToken = citizenLoginPayload.accessToken as string;
+    check(
+      'Citizen sample login succeeds without 2FA',
+      citizenLoginRes.status === 200 && Boolean(citizenToken) && citizenLoginPayload.user?.role === 'CITIZEN'
+    );
+
+    incidentRateLimiter.clearAll();
+    const citizenReportRes = await fetch(`${baseUrl}/api/incidents`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${citizenToken}`,
+      },
+      body: JSON.stringify({
+        type: 'MEDICAL_EMERGENCY',
+        title: 'Citizen Mobile Sample Complaint',
+        description: 'Citizen complaint filed from Flutter mobile client test',
+        severity: 4,
+        location: { latitude: 18.5308, longitude: 73.8475, address: 'Shivajinagar, Pune' },
+        reporter: { name: 'Priya Sharma (Citizen)', phone: '+91-9800000007', isRegisteredUser: true },
+        submittedVia: 'MOBILE_APP',
+      }),
+    });
+    const citizenReportPayload = await citizenReportRes.json();
+    check('Authenticated citizen mobile complaint succeeds (HTTP 201)', citizenReportRes.status === 201);
+
+    const mineRes = await fetch(`${baseUrl}/api/incidents?mine=true`, {
+      headers: { Authorization: `Bearer ${citizenToken}` },
+    });
+    const minePayload = await mineRes.json();
+    check(
+      'GET /api/incidents?mine=true returns logged-in citizen complaints',
+      mineRes.status === 200 &&
+        Array.isArray(minePayload.incidents) &&
+        minePayload.incidents.some((inc: any) => inc.id === citizenReportPayload.incident?.id)
+    );
+
+    // Clean up temporary test evidence artifacts created in localUploadDir
+    if (uploadPayload.fileName) {
+      const uploadedLocalPath = path.join(config.storage.localUploadDir, uploadPayload.fileName);
+      await fs.promises.unlink(uploadedLocalPath).catch(() => undefined);
+      await fs.promises.unlink(`${uploadedLocalPath}.meta.json`).catch(() => undefined);
+    }
 
     // -------------------------------------------------------------------------
     // TEST 9: CAPTCHA Bot Protection

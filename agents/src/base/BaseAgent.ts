@@ -7,8 +7,17 @@ import {
   AgentHeartbeatPayload,
 } from '@emergency/shared';
 
+export interface AgentBusSubscribeOptions {
+  consumerGroup?: string;
+  localOnly?: boolean;
+}
+
 export type AgentBusPublisher = (envelope: MessageEnvelope<any>) => Promise<void>;
-export type AgentBusSubscriber = (eventType: string, handler: (envelope: MessageEnvelope<any>) => void) => void;
+export type AgentBusSubscriber = (
+  eventType: string,
+  handler: (envelope: MessageEnvelope<any>) => void,
+  options?: AgentBusSubscribeOptions
+) => void;
 
 export abstract class BaseAgent {
   public readonly role: AgentRole;

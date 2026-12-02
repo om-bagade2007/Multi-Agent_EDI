@@ -46,13 +46,13 @@ async function runPhase9Tests() {
 
   // Seed fresh database state
   console.log('\n--- 1. Initializing & Seeding System Database ---');
-  seedDatabase();
+  await seedDatabase();
   console.log('  [PASS] Database seeded with roles, users, facilities, and fleets');
 
   // Start ephemeral test server
   const app = createApp();
   const server = http.createServer(app);
-  socketService.init(server, ['*']);
+  await socketService.init(server, ['*']);
 
   await new Promise<void>((resolve) => {
     server.listen(0, '127.0.0.1', () => resolve());
@@ -98,7 +98,7 @@ async function runPhase9Tests() {
       check(`Attempt ${i}/5 fails with 401 Unauthorized`, res.status === 401);
     }
 
-    const userBeforeLock = db.queryOne<{ failed_login_attempts: number; lockout_until: string | null }>(
+    const userBeforeLock = await db.queryOne<{ failed_login_attempts: number; lockout_until: string | null }>(
       'SELECT failed_login_attempts, lockout_until FROM users WHERE email = ?',
       [targetEmail]
     );
@@ -113,7 +113,7 @@ async function runPhase9Tests() {
     });
     check('5th failed attempt triggers account lockout (HTTP 423 Locked)', fifthRes.status === 423);
 
-    const userLocked = db.queryOne<{ failed_login_attempts: number; lockout_until: string }>(
+    const userLocked = await db.queryOne<{ failed_login_attempts: number; lockout_until: string }>(
       'SELECT failed_login_attempts, lockout_until FROM users WHERE email = ?',
       [targetEmail]
     );
@@ -128,7 +128,7 @@ async function runPhase9Tests() {
     check('Login blocked during active lockout window despite correct credentials', lockedAttempt.status === 423);
 
     // Reset lockout for subsequent tests
-    db.run('UPDATE users SET failed_login_attempts = 0, lockout_until = NULL WHERE email = ?', [targetEmail]);
+    await db.run('UPDATE users SET failed_login_attempts = 0, lockout_until = NULL WHERE email = ?', [targetEmail]);
     loginRateLimiter.clearAll();
 
     // -------------------------------------------------------------------------
@@ -148,9 +148,9 @@ async function runPhase9Tests() {
     check('Challenge indicates require2FA: true', adminChallenge.require2FA === true);
     check('Temporary 5-minute challenge token issued', Boolean(adminChallenge.tempToken));
 
-    const adminDb = db.queryOne<{
+    const adminDb = await db.queryOne<{
       two_factor_secret: string;
-      is_2fa_enabled: number;
+      is_2fa_enabled: number | boolean;
     }>('SELECT two_factor_secret, is_2fa_enabled FROM users WHERE email = ?', [adminEmail]);
     check('Admin has provisioned TOTP secret', Boolean(adminDb?.two_factor_secret));
     if (!adminDb?.is_2fa_enabled) {
@@ -186,7 +186,7 @@ async function runPhase9Tests() {
     check('Access token returned for Admin session', Boolean(adminSession.accessToken));
     check('Refresh token returned for Admin session', Boolean(adminSession.refreshToken));
     check('Admin role confirmed in authenticated user payload', adminSession.user.role === 'ADMIN');
-    const enabledAdmin = db.queryOne<{ is_2fa_enabled: number }>(
+    const enabledAdmin = await db.queryOne<{ is_2fa_enabled: number | boolean }>(
       'SELECT is_2fa_enabled FROM users WHERE email = ?',
       [adminEmail],
     );
@@ -371,11 +371,11 @@ async function runPhase9Tests() {
     console.log('\n--- 8. Testing RBAC & Facility / Unit Ownership Isolation ---');
 
     // Create a staff member tied specifically to Central Hospital (hosp-001)
-    const staffUser = db.queryOne<{ id: string; organization_id: string }>(
+    const staffUser = await db.queryOne<{ id: string; organization_id: string }>(
       'SELECT id, organization_id FROM users WHERE email = ?',
       [targetEmail]
     );
-    db.run('UPDATE users SET organization_id = ? WHERE id = ?', ['hosp-001', staffUser!.id]);
+    await db.run('UPDATE users SET organization_id = ? WHERE id = ?', ['hosp-001', staffUser!.id]);
 
     const staffLogin = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
@@ -422,11 +422,11 @@ async function runPhase9Tests() {
     check('Non-admin blocked from Incident Review Queue (HTTP 403)', reviewQueueRes.status === 403);
 
     // Responder Isolation:
-    const responderUser = db.queryOne<{ id: string }>(
+    const responderUser = await db.queryOne<{ id: string }>(
       'SELECT id FROM users WHERE email = ?',
       ['responder.medic1@aegis.gov']
     );
-    db.run('UPDATE users SET organization_id = ? WHERE id = ?', ['MEDIC-101', responderUser!.id]);
+    await db.run('UPDATE users SET organization_id = ? WHERE id = ?', ['MEDIC-101', responderUser!.id]);
 
     const responderLogin = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
@@ -594,7 +594,7 @@ async function runPhase9Tests() {
     // TEST 11: Audit Trail Verification
     // -------------------------------------------------------------------------
     console.log('\n--- 12. Testing Security & Auth Audit Trail ---');
-    const authAuditLogs = db.query<{ action: string }>(
+    const authAuditLogs = await db.query<{ action: string }>(
       'SELECT action FROM audit_logs WHERE resource_type IN (?, ?) ORDER BY created_at DESC',
       ['AUTH', 'SECURITY']
     );

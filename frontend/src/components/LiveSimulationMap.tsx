@@ -2,6 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { io } from 'socket.io-client';
 import {
+  API_BASE_URL,
+  DEFAULT_TILE_ATTRIBUTION,
+  DEFAULT_TILE_LAYER_URL,
+  WS_BASE_URL,
+} from '../config.js';
+import {
   Play,
   Pause,
   RotateCcw,
@@ -67,6 +73,7 @@ export const LiveSimulationMap: React.FC = () => {
   const [isTimelineOpen, setIsTimelineOpen] = useState<boolean>(true);
   const [simState, setSimState] = useState<SimulationState | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [backendError, setBackendError] = useState<string | null>(null);
 
   // Active simulated vehicles moving on the map
   const [simulatedUnits, setSimulatedUnits] = useState<SimulatedUnit[]>([]);
@@ -129,13 +136,18 @@ export const LiveSimulationMap: React.FC = () => {
   // 1. Fetch initial simulation state
   const fetchSimulationState = async () => {
     try {
-      const res = await fetch('http://localhost:5000/api/simulation/state');
+      const res = await fetch(`${API_BASE_URL}/api/simulation/state`);
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
       const data = await res.json();
       setSimState(data);
+      setBackendError(null);
       extractUnitsFromMissions(data.activeMissions || []);
       setLoading(false);
     } catch (err) {
       console.error('Failed to load simulation state:', err);
+      setBackendError(`Backend API unreachable at ${API_BASE_URL}. Start it with "npm run dev:backend" to load Pune facilities & live dispatch.`);
       setLoading(false);
     }
   };
@@ -256,18 +268,48 @@ export const LiveSimulationMap: React.FC = () => {
     if (!mapContainerRef.current || mapRef.current) return;
 
     const map = L.map(mapContainerRef.current, {
-      center: [18.5304, 73.8567],
-      zoom: 13,
+      center: [18.56, 73.835],
+      zoom: 12,
       zoomControl: false,
     });
 
     L.control.zoom({ position: 'bottomright' }).addTo(map);
 
-    // CartoDB Dark Matter / Voyager Map Tiles
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap & CartoDB',
+    // OpenStreetMap tiles (no API key required; overridden by /api/proxy/maps-config if configured)
+    const tileLayer = L.tileLayer(DEFAULT_TILE_LAYER_URL, {
+      attribution: DEFAULT_TILE_ATTRIBUTION,
       maxZoom: 19,
     }).addTo(map);
+
+    const boundaryLayer = L.layerGroup().addTo(map);
+
+    fetch(`${API_BASE_URL}/api/proxy/maps-config`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((cfg) => {
+        if (cfg?.tileLayerUrl && cfg.tileLayerUrl !== DEFAULT_TILE_LAYER_URL) {
+          tileLayer.setUrl(cfg.tileLayerUrl);
+        }
+      })
+      .catch(() => undefined);
+
+    fetch(`${API_BASE_URL}/api/city-info`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((cityInfo) => {
+        if (Array.isArray(cityInfo?.boundaryPolygon) && cityInfo.boundaryPolygon.length >= 3) {
+          const latLngs = cityInfo.boundaryPolygon.map(
+            (pt: { latitude: number; longitude: number }) => [pt.latitude, pt.longitude] as [number, number]
+          );
+          L.polygon(latLngs, {
+            color: '#06B6D4',
+            weight: 2,
+            dashArray: '8, 6',
+            fillColor: '#06B6D4',
+            fillOpacity: 0.04,
+            interactive: false,
+          }).addTo(boundaryLayer);
+        }
+      })
+      .catch(() => undefined);
 
     // Create layered groups
     const layers = {
@@ -287,14 +329,16 @@ export const LiveSimulationMap: React.FC = () => {
     fetchSimulationState();
 
     // WebSocket listener for real-time dispatch updates
-    const socket = io('http://localhost:5000', {
+    const socket = io(WS_BASE_URL || undefined, {
       transports: ['websocket', 'polling'],
       withCredentials: true,
     });
 
-    socket.on('incident:created', () => fetchSimulationState());
-    socket.on('incident:verified', () => fetchSimulationState());
-    socket.on('incident:allocated', () => fetchSimulationState());
+    socket.on('INCIDENT_CREATED', () => fetchSimulationState());
+    socket.on('INCIDENT_VERIFIED', () => fetchSimulationState());
+    socket.on('RESOURCE_ALLOCATED', () => fetchSimulationState());
+    socket.on('ROUTE_UPDATE', () => fetchSimulationState());
+    socket.on('BED_COUNT_UPDATED', () => fetchSimulationState());
 
     return () => {
       socket.disconnect();
@@ -671,7 +715,7 @@ export const LiveSimulationMap: React.FC = () => {
   const handleTriggerScenario = async (scenario: string) => {
     try {
       setLoading(true);
-      await fetch('http://localhost:5000/api/simulation/trigger-mission', {
+      await fetch(`${API_BASE_URL}/api/simulation/trigger-mission`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ scenario }),
@@ -686,7 +730,7 @@ export const LiveSimulationMap: React.FC = () => {
   const handleResetSimulation = async () => {
     try {
       setLoading(true);
-      await fetch('http://localhost:5000/api/simulation/reset', { method: 'POST' });
+      await fetch(`${API_BASE_URL}/api/simulation/reset`, { method: 'POST' });
       setSimulatedUnits([]);
       setSelectedIncident(null);
       await fetchSimulationState();
@@ -807,6 +851,13 @@ export const LiveSimulationMap: React.FC = () => {
       {/* 2. LEAFLET MAP CONTAINER */}
       <div ref={mapContainerRef} className="w-full h-full z-0 bg-slate-950" />
 
+      {backendError && (
+        <div className="absolute top-24 left-1/2 -translate-x-1/2 z-[1000] max-w-xl bg-amber-950/95 border border-amber-500/50 text-amber-200 px-4 py-2.5 rounded-xl shadow-xl text-xs flex items-center gap-2">
+          <span>⚠️</span>
+          <span>{backendError}</span>
+        </div>
+      )}
+
       {/* 3. 5-AGENT LIVE HEALTH HUD (Bottom Left Floating) */}
       <div className="absolute bottom-6 left-6 z-[1000] bg-slate-900/90 backdrop-blur-md border border-slate-800 p-3.5 rounded-2xl shadow-xl w-72 space-y-2.5">
         <div className="flex items-center justify-between border-b border-slate-800 pb-2">
@@ -814,8 +865,8 @@ export const LiveSimulationMap: React.FC = () => {
             <Activity className="w-4 h-4 text-emerald-400 animate-pulse" />
             <span className="text-xs font-bold text-white uppercase tracking-wider">5-Agent Cluster HUD</span>
           </div>
-          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400">
-            SYNCED
+          <span className={`text-[10px] font-mono px-2 py-0.5 rounded ${backendError ? 'bg-amber-500/20 text-amber-400' : 'bg-emerald-500/20 text-emerald-400'}`}>
+            {backendError ? 'OFFLINE' : 'SYNCED'}
           </span>
         </div>
 
@@ -824,31 +875,31 @@ export const LiveSimulationMap: React.FC = () => {
             <span className="flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-purple-500"></span> Master Coordinator
             </span>
-            <span className="text-[11px] font-mono text-purple-400">AUTONOMOUS</span>
+            <span className="text-[11px] font-mono text-purple-400">PMC + PCMC</span>
           </div>
           <div className="flex items-center justify-between text-slate-300">
             <span className="flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-blue-500"></span> Hospital Agent
             </span>
-            <span className="text-[11px] font-mono text-blue-400">5 HOSPITALS</span>
+            <span className="text-[11px] font-mono text-blue-400">{simState?.hospitals?.length ?? 0} HOSPITALS</span>
           </div>
           <div className="flex items-center justify-between text-slate-300">
             <span className="flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-indigo-500"></span> Police Agent
             </span>
-            <span className="text-[11px] font-mono text-indigo-400">4 STATIONS</span>
+            <span className="text-[11px] font-mono text-indigo-400">{simState?.policeStations?.length ?? 0} STATIONS</span>
           </div>
           <div className="flex items-center justify-between text-slate-300">
             <span className="flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-red-500"></span> Fire Agent
             </span>
-            <span className="text-[11px] font-mono text-red-400">4 STATIONS</span>
+            <span className="text-[11px] font-mono text-red-400">{simState?.fireStations?.length ?? 0} STATIONS</span>
           </div>
           <div className="flex items-center justify-between text-slate-300">
             <span className="flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-amber-500"></span> Disaster Agent
             </span>
-            <span className="text-[11px] font-mono text-amber-400">NDRF / SDRF</span>
+            <span className="text-[11px] font-mono text-amber-400">{simState?.disasterTeams?.length ?? 0} BATTALIONS</span>
           </div>
         </div>
       </div>

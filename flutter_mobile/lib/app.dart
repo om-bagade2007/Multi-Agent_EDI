@@ -1,24 +1,71 @@
 import 'package:flutter/material.dart';
 
-import 'screens/hospitals_screen.dart';
+import 'models.dart';
 import 'screens/incidents_screen.dart';
-import 'screens/responder_screen.dart';
+import 'screens/login_screen.dart';
 import 'screens/server_settings_screen.dart';
 import 'screens/sos_screen.dart';
 import 'services/api_client.dart';
 import 'services/location_service.dart';
 
-class AegisApp extends StatelessWidget {
+class AegisApp extends StatefulWidget {
   const AegisApp({super.key, required this.api, required this.locationService});
 
   final AegisApi api;
   final LocationService locationService;
 
   @override
+  State<AegisApp> createState() => _AegisAppState();
+}
+
+class _AegisAppState extends State<AegisApp> {
+  CitizenSession? _session;
+  bool _restoringSession = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _restoreSession();
+  }
+
+  Future<void> _restoreSession() async {
+    try {
+      final saved = await widget.api.restoreCitizenSession();
+      if (!mounted) return;
+      setState(() {
+        _session = saved;
+        _restoringSession = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _restoringSession = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     const background = Color(0xFF090D16);
+    final Widget homeScreen;
+    if (_restoringSession) {
+      homeScreen = const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      );
+    } else if (_session == null) {
+      homeScreen = CitizenLoginScreen(
+        api: widget.api,
+        onLoggedIn: (session) => setState(() => _session = session),
+      );
+    } else {
+      homeScreen = AegisHome(
+        api: widget.api,
+        locationService: widget.locationService,
+        session: _session!,
+        onSignedOut: () => setState(() => _session = null),
+      );
+    }
+
     return MaterialApp(
-      title: 'Aegis Emergency',
+      title: 'Aegis Citizen',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
@@ -47,7 +94,7 @@ class AegisApp extends StatelessWidget {
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
         ),
       ),
-      home: AegisHome(api: api, locationService: locationService),
+      home: homeScreen,
     );
   }
 }
@@ -57,10 +104,14 @@ class AegisHome extends StatefulWidget {
     super.key,
     required this.api,
     required this.locationService,
+    required this.session,
+    required this.onSignedOut,
   });
 
   final AegisApi api;
   final LocationService locationService;
+  final CitizenSession session;
+  final VoidCallback onSignedOut;
 
   @override
   State<AegisHome> createState() => _AegisHomeState();
@@ -73,23 +124,21 @@ class _AegisHomeState extends State<AegisHome> {
   @override
   Widget build(BuildContext context) {
     final pages = [
-      SosScreen(api: widget.api, locationService: widget.locationService),
-      IncidentsScreen(
-        key: ValueKey('incidents-$_dataRevision'),
-        api: widget.api,
-      ),
-      HospitalsScreen(
-        key: ValueKey('hospitals-$_dataRevision'),
-        api: widget.api,
-      ),
-      ResponderScreen(
-        key: ValueKey('responder-$_dataRevision'),
+      SosScreen(
         api: widget.api,
         locationService: widget.locationService,
+        session: widget.session,
+        onComplaintSubmitted: () => setState(() => _dataRevision++),
+      ),
+      IncidentsScreen(
+        key: ValueKey('complaints-$_dataRevision'),
+        api: widget.api,
       ),
       ServerSettingsScreen(
         api: widget.api,
+        session: widget.session,
         onUrlChanged: () => setState(() => _dataRevision++),
+        onSignedOut: widget.onSignedOut,
       ),
     ];
 
@@ -102,29 +151,19 @@ class _AegisHomeState extends State<AegisHome> {
         },
         destinations: const [
           NavigationDestination(
-            icon: Icon(Icons.sos_outlined),
-            selectedIcon: Icon(Icons.sos),
-            label: 'SOS',
+            icon: Icon(Icons.report_problem_outlined),
+            selectedIcon: Icon(Icons.report_problem),
+            label: 'Complain',
           ),
           NavigationDestination(
             icon: Icon(Icons.assignment_outlined),
             selectedIcon: Icon(Icons.assignment),
-            label: 'Incidents',
+            label: 'My Complaints',
           ),
           NavigationDestination(
-            icon: Icon(Icons.local_hospital_outlined),
-            selectedIcon: Icon(Icons.local_hospital),
-            label: 'Hospitals',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.badge_outlined),
-            selectedIcon: Icon(Icons.badge),
-            label: 'Responder',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.dns_outlined),
-            selectedIcon: Icon(Icons.dns),
-            label: 'Server',
+            icon: Icon(Icons.person_outline),
+            selectedIcon: Icon(Icons.person),
+            label: 'Account',
           ),
         ],
       ),

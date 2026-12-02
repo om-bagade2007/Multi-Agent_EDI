@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { io } from 'socket.io-client';
+import { buildApiUrl, WS_BASE_URL } from '../config.js';
 import {
   Flame,
   Search,
@@ -22,7 +23,7 @@ export const HospitalBedTracker: React.FC<{ userLat?: number; userLng?: number }
 
   const fetchHospitals = () => {
     setLoading(true);
-    fetch('http://localhost:5000/api/hospitals')
+    fetch(buildApiUrl('/api/hospitals'))
       .then((res) => res.json())
       .then((data) => {
         if (data.hospitals) {
@@ -41,8 +42,8 @@ export const HospitalBedTracker: React.FC<{ userLat?: number; userLng?: number }
     fetchHospitals();
 
     // Listen for live BED_COUNT_UPDATED events via Socket.IO
-    const socket = io('http://localhost:5000', {
-      transports: ['websocket', 'polling'],
+    const socket = io(WS_BASE_URL || undefined, {
+      transports: ['polling', 'websocket'],
       withCredentials: true,
     });
 
@@ -99,7 +100,7 @@ export const HospitalBedTracker: React.FC<{ userLat?: number; userLng?: number }
           </div>
           <h2 className="text-xl font-bold text-white mt-1">Regional Emergency Facilities & Live ER Capacity</h2>
           <p className="text-xs text-slate-400">
-            Real-time bed availability and tactical triage status across Aegis Metropolis.
+            Real-time bed availability and tactical triage status across Pune (PMC + PCMC).
           </p>
         </div>
 

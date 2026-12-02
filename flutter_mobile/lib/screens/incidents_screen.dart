@@ -13,17 +13,17 @@ class IncidentsScreen extends StatefulWidget {
 }
 
 class _IncidentsScreenState extends State<IncidentsScreen> {
-  late Future<List<Incident>> _incidents;
+  late Future<List<Incident>> _complaints;
 
   @override
   void initState() {
     super.initState();
-    _incidents = widget.api.getIncidents();
+    _complaints = widget.api.getMyComplaints();
   }
 
   Future<void> _refresh() async {
-    final future = widget.api.getIncidents();
-    setState(() => _incidents = future);
+    final future = widget.api.getMyComplaints();
+    setState(() => _complaints = future);
     await future;
   }
 
@@ -35,17 +35,17 @@ class _IncidentsScreenState extends State<IncidentsScreen> {
           padding: const EdgeInsets.all(8),
           child: Image.asset('assets/aegis-crest.png', fit: BoxFit.contain),
         ),
-        title: const Text('Incidents'),
+        title: const Text('My Complaints'),
         actions: [
           IconButton(
-            tooltip: 'Refresh incidents',
+            tooltip: 'Refresh complaints',
             onPressed: _refresh,
             icon: const Icon(Icons.refresh),
           ),
         ],
       ),
       body: FutureBuilder<List<Incident>>(
-        future: _incidents,
+        future: _complaints,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting &&
               !snapshot.hasData) {
@@ -54,21 +54,29 @@ class _IncidentsScreenState extends State<IncidentsScreen> {
           if (snapshot.hasError) {
             return _ErrorPanel(message: '${snapshot.error}', onRetry: _refresh);
           }
-          final incidents = snapshot.data ?? const <Incident>[];
-          if (incidents.isEmpty) {
+          final complaints = snapshot.data ?? const <Incident>[];
+          if (complaints.isEmpty) {
             return RefreshIndicator(
               onRefresh: _refresh,
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 children: const [
-                  SizedBox(height: 180),
+                  SizedBox(height: 160),
                   Icon(
                     Icons.assignment_outlined,
                     size: 42,
                     color: Colors.white54,
                   ),
                   SizedBox(height: 12),
-                  Center(child: Text('No incidents reported yet.')),
+                  Center(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 24),
+                      child: Text(
+                        'No complaints filed under your account yet. Submit a complaint from the Complain tab.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
                 ],
               ),
             );
@@ -78,27 +86,27 @@ class _IncidentsScreenState extends State<IncidentsScreen> {
             child: ListView.separated(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.all(16),
-              itemCount: incidents.length,
+              itemCount: complaints.length,
               separatorBuilder: (_, _) => const SizedBox(height: 8),
               itemBuilder: (context, index) {
-                final incident = incidents[index];
+                final complaint = complaints[index];
                 return Card(
                   child: ListTile(
                     leading: CircleAvatar(
-                      backgroundColor: _severityColor(incident.severity),
+                      backgroundColor: _severityColor(complaint.severity),
                       child: Text(
-                        '${incident.severity}',
+                        '${complaint.severity}',
                         style: const TextStyle(fontWeight: FontWeight.bold),
                       ),
                     ),
                     title: Text(
-                      incident.title,
+                      complaint.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                     subtitle: Text(
-                      '${incident.trackingNumber} · ${incident.status}\n'
-                      '${incident.address}',
+                      '${complaint.trackingNumber} · ${complaint.status}\n'
+                      '${complaint.address}',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -108,8 +116,8 @@ class _IncidentsScreenState extends State<IncidentsScreen> {
                       MaterialPageRoute<void>(
                         builder: (_) => IncidentDetailScreen(
                           api: widget.api,
-                          incidentId: incident.id,
-                          initialIncident: incident,
+                          incidentId: complaint.id,
+                          initialIncident: complaint,
                         ),
                       ),
                     ),
@@ -141,17 +149,17 @@ class IncidentDetailScreen extends StatefulWidget {
 }
 
 class _IncidentDetailScreenState extends State<IncidentDetailScreen> {
-  late Future<Incident> _incident;
+  late Future<Incident> _complaint;
 
   @override
   void initState() {
     super.initState();
-    _incident = widget.api.getIncident(widget.incidentId);
+    _complaint = widget.api.getIncident(widget.incidentId);
   }
 
   Future<void> _refresh() async {
     final future = widget.api.getIncident(widget.incidentId);
-    setState(() => _incident = future);
+    setState(() => _complaint = future);
     await future;
   }
 
@@ -160,24 +168,24 @@ class _IncidentDetailScreenState extends State<IncidentDetailScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          widget.initialIncident?.trackingNumber ?? 'Incident detail',
+          widget.initialIncident?.trackingNumber ?? 'Complaint detail',
         ),
         actions: [
           IconButton(
-            tooltip: 'Refresh incident',
+            tooltip: 'Refresh complaint',
             onPressed: _refresh,
             icon: const Icon(Icons.refresh),
           ),
         ],
       ),
       body: FutureBuilder<Incident>(
-        future: _incident,
+        future: _complaint,
         builder: (context, snapshot) {
-          final incident = snapshot.data ?? widget.initialIncident;
-          if (snapshot.hasError && incident == null) {
+          final complaint = snapshot.data ?? widget.initialIncident;
+          if (snapshot.hasError && complaint == null) {
             return _ErrorPanel(message: '${snapshot.error}', onRetry: _refresh);
           }
-          if (incident == null) {
+          if (complaint == null) {
             return const Center(child: CircularProgressIndicator());
           }
           return RefreshIndicator(
@@ -193,26 +201,26 @@ class _IncidentDetailScreenState extends State<IncidentDetailScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          incident.trackingNumber,
+                          complaint.trackingNumber,
                           style: Theme.of(context).textTheme.titleLarge,
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          '${incident.status} · Severity ${incident.severity}/5',
+                          '${complaint.status} · Severity ${complaint.severity}/5',
                         ),
                         const Divider(height: 24),
                         Text(
-                          incident.title,
+                          complaint.title,
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                         const SizedBox(height: 8),
-                        Text(incident.description),
+                        Text(complaint.description),
                         const SizedBox(height: 14),
                         const Text('Reported location'),
-                        Text(incident.address),
+                        Text(complaint.address),
                         Text(
-                          '${incident.latitude.toStringAsFixed(5)}, '
-                          '${incident.longitude.toStringAsFixed(5)}',
+                          '${complaint.latitude.toStringAsFixed(5)}, '
+                          '${complaint.longitude.toStringAsFixed(5)}',
                         ),
                       ],
                     ),
@@ -220,32 +228,34 @@ class _IncidentDetailScreenState extends State<IncidentDetailScreen> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  'Assigned responders',
+                  'Emergency response status',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
-                if (incident.allocations.isEmpty)
+                if (complaint.allocations.isEmpty)
                   const Card(
                     child: ListTile(
                       leading: Icon(Icons.info_outline),
                       title: Text(
-                        'No responder allocations are available yet.',
+                        'Your complaint is queued for review and dispatch.',
                       ),
                     ),
                   )
                 else
-                  ...incident.allocations.map(
+                  ...complaint.allocations.map(
                     (allocation) => Card(
                       child: ListTile(
                         leading: const Icon(Icons.emergency),
                         title: Text(
                           jsonString(
-                            allocation['resourceId'],
-                            jsonString(allocation['resourceKind'], 'Responder'),
+                            allocation['resourceKind'],
+                            jsonString(
+                              allocation['resourceId'],
+                              'Emergency Unit',
+                            ),
                           ),
                         ),
                         subtitle: Text(
-                          '${jsonString(allocation['resourceKind'])} · '
-                          '${jsonString(allocation['status'])}',
+                          'Status: ${jsonString(allocation['status'], 'DISPATCHED')}',
                         ),
                       ),
                     ),

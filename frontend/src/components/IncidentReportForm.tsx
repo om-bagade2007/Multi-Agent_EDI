@@ -16,6 +16,7 @@ import {
   Radio,
 } from 'lucide-react';
 import { LeafletMapPicker } from './LeafletMapPicker.js';
+import { buildApiUrl } from '../config.js';
 
 const INCIDENT_CATEGORIES = [
   { id: 'MEDICAL_EMERGENCY', label: 'Medical', icon: Activity, color: 'text-emerald-400', border: 'border-emerald-500/30' },
@@ -49,6 +50,7 @@ export const IncidentReportForm: React.FC<{ onReportSubmitted?: (incident: any) 
   const [isAnonymous, setIsAnonymous] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const [photoFileMeta, setPhotoFileMeta] = useState<{ name: string; type: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submissionResult, setSubmissionResult] = useState<any | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -80,6 +82,7 @@ export const IncidentReportForm: React.FC<{ onReportSubmitted?: (incident: any) 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      setPhotoFileMeta({ name: file.name, type: file.type });
       const reader = new FileReader();
       reader.onloadend = () => {
         setPhotoPreview(reader.result as string);
@@ -99,6 +102,26 @@ export const IncidentReportForm: React.FC<{ onReportSubmitted?: (incident: any) 
     setErrorMsg(null);
 
     try {
+      let mediaUrls: string[] = [];
+      if (photoPreview) {
+        const uploadRes = await fetch(buildApiUrl('/api/incidents/upload'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileName: photoFileMeta?.name || 'evidence.jpg',
+            fileType: photoFileMeta?.type || 'image/jpeg',
+            base64: photoPreview,
+          }),
+        });
+        const uploadData = await uploadRes.json();
+        if (!uploadRes.ok) {
+          throw new Error(uploadData.error || 'Failed to upload incident photo');
+        }
+        if (uploadData.url) {
+          mediaUrls = [uploadData.url];
+        }
+      }
+
       const payload = {
         type: category,
         title: title || `${category.replace(/_/g, ' ')} Incident`,
@@ -113,11 +136,11 @@ export const IncidentReportForm: React.FC<{ onReportSubmitted?: (incident: any) 
           name: isAnonymous ? 'Anonymous' : reporterName || 'Citizen Reporter',
           phone: isAnonymous ? '' : reporterPhone,
         },
-        mediaUrls: photoPreview ? [photoPreview] : [],
+        mediaUrls,
         submittedVia: 'WEB_PORTAL',
       };
 
-      const res = await fetch('http://localhost:5000/api/incidents', {
+      const res = await fetch(buildApiUrl('/api/incidents'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -144,6 +167,7 @@ export const IncidentReportForm: React.FC<{ onReportSubmitted?: (incident: any) 
     setDescription('');
     setTitle('');
     setPhotoPreview(null);
+    setPhotoFileMeta(null);
   };
 
   return (

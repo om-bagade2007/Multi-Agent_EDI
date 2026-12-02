@@ -1,13 +1,19 @@
 import { Server as HttpServer } from 'http';
 import { Server as SocketIOServer, Socket } from 'socket.io';
+import { createAdapter } from '@socket.io/redis-adapter';
+import { Redis } from 'ioredis';
 import { eventBus } from './eventBus.js';
 import { authService, AuthTokenPayload } from './authService.js';
+import { config } from '../config/index.js';
 import { MessageEnvelope } from '@emergency/shared';
 
 export class SocketService {
   private io: SocketIOServer | null = null;
+  private redisPubClient: Redis | null = null;
+  private redisSubClient: Redis | null = null;
+  private busListenerBound = false;
 
-  public init(httpServer: HttpServer, corsOrigins: string[]): SocketIOServer {
+  public async init(httpServer: HttpServer, corsOrigins: string[]): Promise<SocketIOServer> {
     this.io = new SocketIOServer(httpServer, {
       cors: {
         origin: corsOrigins,
@@ -16,8 +22,28 @@ export class SocketService {
       },
     });
 
+    if (config.eventBus.type === 'redis') {
+      const redisOptions = {
+        lazyConnect: true,
+        maxRetriesPerRequest: null as null,
+      };
+      this.redisPubClient = new Redis(config.eventBus.redisUrl, redisOptions);
+      this.redisSubClient = new Redis(config.eventBus.redisUrl, redisOptions);
+
+      this.redisPubClient.on('error', (err) => {
+        console.error('[WebSocket:RedisAdapterPub] Error:', err.message);
+      });
+      this.redisSubClient.on('error', (err) => {
+        console.error('[WebSocket:RedisAdapterSub] Error:', err.message);
+      });
+
+      await Promise.all([this.redisPubClient.connect(), this.redisSubClient.connect()]);
+      this.io.adapter(createAdapter(this.redisPubClient, this.redisSubClient));
+      console.log('[WebSocket] Attached @socket.io/redis-adapter for multi-instance fanout.');
+    }
+
     // Authentication handshake middleware
-    this.io.use((socket: Socket, next) => {
+    this.io.use(async (socket: Socket, next) => {
       try {
         const token =
           socket.handshake.auth?.token ||
@@ -27,7 +53,7 @@ export class SocketService {
           authService.parseCookies(socket.handshake.headers.cookie)?.accessToken;
 
         if (token) {
-          const user = authService.verifyAccessToken(token);
+          const user = await authService.verifyAccessToken(token);
           if (!user) {
             return next(new Error('Authentication error: Invalid or expired token'));
           }
@@ -67,19 +93,26 @@ export class SocketService {
       });
     });
 
-    // Bridge all inter-agent messages to connected WebSocket clients
-    eventBus.subscribe('*', (envelope: MessageEnvelope) => {
-      if (!this.io) return;
+    // Bridge inter-agent messages to connected WebSocket clients (localOnly prevents duplicate emits when Redis adapter distributes)
+    if (!this.busListenerBound) {
+      this.busListenerBound = true;
+      eventBus.subscribe(
+        '*',
+        (envelope: MessageEnvelope) => {
+          if (!this.io) return;
 
-      // Broadcast globally
-      this.io.emit('agent_event', envelope);
-      this.io.emit(envelope.eventType, envelope);
+          // Broadcast globally (replicated across instances via @socket.io/redis-adapter)
+          this.io.emit('agent_event', envelope);
+          this.io.emit(envelope.eventType, envelope);
 
-      // Targeted broadcast if related to a specific incident
-      if (envelope.correlationId) {
-        this.io.to(`incident:${envelope.correlationId}`).emit('incident_update', envelope);
-      }
-    });
+          // Targeted broadcast if related to a specific incident
+          if (envelope.correlationId) {
+            this.io.to(`incident:${envelope.correlationId}`).emit('incident_update', envelope);
+          }
+        },
+        { localOnly: true }
+      );
+    }
 
     return this.io;
   }
@@ -96,7 +129,23 @@ export class SocketService {
       this.io.emit(event, data);
     }
   }
+
+  public async close(): Promise<void> {
+    if (this.io) {
+      await new Promise<void>((resolve) => {
+        this.io!.close(() => resolve());
+      });
+      this.io = null;
+    }
+    if (this.redisSubClient) {
+      await this.redisSubClient.quit().catch(() => undefined);
+      this.redisSubClient = null;
+    }
+    if (this.redisPubClient) {
+      await this.redisPubClient.quit().catch(() => undefined);
+      this.redisPubClient = null;
+    }
+  }
 }
 
 export const socketService = new SocketService();
-

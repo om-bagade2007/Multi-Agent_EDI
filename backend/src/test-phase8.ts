@@ -18,7 +18,7 @@ async function runPhase8Tests() {
   // 1. Reset & Seed Clean Database State
   // ---------------------------------------------------------------------------
   console.log('\n--- 1. Initializing & Seeding System Database ---');
-  seedDatabase();
+  await seedDatabase();
   console.log('  [PASS] Database seeded with 5 hospitals, 4 police stations, 4 fire stations, and fleet');
 
   // ---------------------------------------------------------------------------
@@ -36,7 +36,7 @@ async function runPhase8Tests() {
     reporter: { name: 'Dr. Sharma', phone: '+91-9876543210' },
   });
 
-  const metrics = adminService.getCommandCenterMetrics();
+  const metrics = await adminService.getCommandCenterMetrics();
   assert.ok(metrics, 'Command center metrics payload generated');
   assert.ok(metrics.incidentSummary.total >= 1, 'Total incidents tracked');
   assert.ok(metrics.incidentSummary.active >= 1, 'Active incidents tracked');
@@ -63,11 +63,11 @@ async function runPhase8Tests() {
   assert.ok(agentStatuses.DISASTER, 'Disaster Agent status present');
 
   // Pause Hospital Agent
-  const pauseResult = adminService.setAgentPauseState('HOSPITAL', true, 'admin@aegis.gov');
+  const pauseResult = await adminService.setAgentPauseState('HOSPITAL', true, 'admin@aegis.gov');
   assert.strictEqual(pauseResult.isPaused, true, 'Hospital Agent successfully PAUSED');
 
   // Resume Hospital Agent
-  const resumeResult = adminService.setAgentPauseState('HOSPITAL', false, 'admin@aegis.gov');
+  const resumeResult = await adminService.setAgentPauseState('HOSPITAL', false, 'admin@aegis.gov');
   assert.strictEqual(resumeResult.isPaused, false, 'Hospital Agent successfully RESUMED');
 
   console.log('  [PASS] 5-Agent orchestration verified with live Pause/Resume toggling');
@@ -87,7 +87,7 @@ async function runPhase8Tests() {
     reporter: { name: 'Neighbor', phone: '+91-9876543211' },
   });
 
-  const merged = adminService.mergeDuplicateIncidents(inc2.id, inc1.id, 'supervisor@aegis.gov');
+  const merged = await adminService.mergeDuplicateIncidents(inc2.id, inc1.id, 'supervisor@aegis.gov');
   assert.ok(merged, 'Duplicate incident merged successfully');
   assert.strictEqual(merged.status, 'DUPLICATE', 'Incident marked as DUPLICATE');
   assert.strictEqual(merged.verificationDetails?.duplicateOfIncidentId, inc1.id, 'Duplicate linked to primary incident');
@@ -106,12 +106,11 @@ async function runPhase8Tests() {
     }
   });
 
-  const escalated = adminService.forceEscalateToDisaster(
+  const escalated = await adminService.forceEscalateToDisaster(
     inc1.id,
     'Multiple casualties detected, structural risk identified',
     'commander@aegis.gov'
   );
-
   assert.ok(escalated, 'Incident escalated successfully');
   assert.strictEqual(escalated.severity, 5, 'Severity elevated to Maximum (Level 5)');
   assert.ok(escalated.activatedAgents.includes('DISASTER'), 'DISASTER Agent added to activated agents');
@@ -126,16 +125,16 @@ async function runPhase8Tests() {
 
   // Create mock allocation
   const allocId = `alloc-phase8-${Date.now()}`;
-  db.run(
+  await db.run(
     `INSERT INTO allocations (
       id, incident_id, resource_kind, resource_id, agent_role, status, distance_km, estimated_arrival_minutes
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [allocId, inc1.id, 'AMBULANCE', 'MEDIC-101', 'HOSPITAL', 'DISPATCHED', 2.5, 3]
   );
-  db.run("UPDATE ambulances SET status = 'ASSIGNED', assigned_incident_id = ? WHERE call_sign = 'MEDIC-101'", [inc1.id]);
+  await db.run("UPDATE ambulances SET status = 'ASSIGNED', assigned_incident_id = ? WHERE call_sign = 'MEDIC-101'", [inc1.id]);
 
   // A. Reassign unit
-  const reassigned = adminService.overrideAllocation(
+  const reassigned = await adminService.overrideAllocation(
     allocId,
     'REASSIGN',
     { newResourceId: 'MEDIC-201', notes: 'MEDIC-101 detained in traffic' },
@@ -145,7 +144,7 @@ async function runPhase8Tests() {
   assert.strictEqual(reassigned.resourceId, 'MEDIC-201', 'Resource reassigned to MEDIC-201');
 
   // B. Update milestone status
-  const updatedStatus = adminService.overrideAllocation(
+  const updatedStatus = await adminService.overrideAllocation(
     allocId,
     'UPDATE_STATUS',
     { newStatus: 'ON_SCENE', notes: 'Arrival confirmed by operator' },
@@ -154,7 +153,7 @@ async function runPhase8Tests() {
   assert.strictEqual(updatedStatus?.status, 'ON_SCENE', 'Milestone overridden to ON_SCENE');
 
   // C. Cancel allocation
-  const cancelled = adminService.overrideAllocation(
+  const cancelled = await adminService.overrideAllocation(
     allocId,
     'CANCEL',
     { notes: 'Scene secured by secondary team' },
@@ -171,7 +170,7 @@ async function runPhase8Tests() {
 
   // Create Hospital
   const uniqueHospCode = `NATC-${Date.now()}`;
-  const newHospital = adminService.createHospital({
+  const newHospital = await adminService.createHospital({
     name: 'North Aegis Trauma Center',
     code: uniqueHospCode,
     address: 'Ring Road, North Sector',
@@ -187,14 +186,14 @@ async function runPhase8Tests() {
   assert.strictEqual(newHospital.name, 'North Aegis Trauma Center');
 
   // Update Hospital
-  const updatedHospital = adminService.updateHospital(newHospital.id, {
+  const updatedHospital = await adminService.updateHospital(newHospital.id, {
     availableBeds: 115,
   });
   assert.strictEqual(updatedHospital?.availableBeds, 115, 'Hospital updated successfully');
 
   // Create Police Station & Unit
   const uniquePsCode = `PS-09-${Date.now()}`;
-  const newStation = adminService.createPoliceStation({
+  const newStation = await adminService.createPoliceStation({
     name: 'Sector 9 Police Precinct',
     code: uniquePsCode,
     division: 'North',
@@ -203,7 +202,7 @@ async function runPhase8Tests() {
   assert.ok(newStation.id, 'Police Station created');
 
   const uniquePolCall = `PATROL-91-${Math.floor(100 + Math.random() * 900)}`;
-  const newUnit = adminService.createPoliceUnit({
+  const newUnit = await adminService.createPoliceUnit({
     callSign: uniquePolCall,
     stationId: newStation.id,
     type: 'RAPID_RESPONSE',
@@ -212,7 +211,7 @@ async function runPhase8Tests() {
 
   // Create Fire Station & Apparatus
   const uniqueFsCode = `FS-08-${Date.now()}`;
-  const newFireStation = adminService.createFireStation({
+  const newFireStation = await adminService.createFireStation({
     name: 'North Industrial Fire Post',
     code: uniqueFsCode,
     zone: 'North',
@@ -221,7 +220,7 @@ async function runPhase8Tests() {
   assert.ok(newFireStation.id, 'Fire Station created');
 
   const uniqueFireCall = `TENDER-99-${Math.floor(100 + Math.random() * 900)}`;
-  const newTruck = adminService.createFireTruck({
+  const newTruck = await adminService.createFireTruck({
     callSign: uniqueFireCall,
     stationId: newFireStation.id,
     type: 'HAZMAT',
@@ -230,7 +229,7 @@ async function runPhase8Tests() {
   assert.strictEqual(newTruck.callSign, uniqueFireCall, 'Fire Apparatus created and registered');
 
   // Deactivate Hospital
-  const deleted = adminService.deleteHospital(newHospital.id);
+  const deleted = await adminService.deleteHospital(newHospital.id);
   assert.strictEqual(deleted, true, 'Hospital deactivated successfully');
 
   console.log('  [PASS] Facility and apparatus CRUD operations verified across all response sectors');
@@ -240,7 +239,7 @@ async function runPhase8Tests() {
   // ---------------------------------------------------------------------------
   console.log('\n--- 8. Testing User Management & Security Controls ---');
 
-  const allUsers = adminService.getAllUsers();
+  const allUsers = await adminService.getAllUsers();
   assert.ok(allUsers.length >= 5, 'Initial seeded users retrieved');
 
   // Create User
@@ -272,7 +271,7 @@ async function runPhase8Tests() {
   assert.ok(duplicateRejected, 'Duplicate user email registration strictly rejected');
 
   // Update User
-  const updatedUser = adminService.updateUser(newUser.id, {
+  const updatedUser = await adminService.updateUser(newUser.id, {
     fullName: 'Captain Vance',
     role: 'ADMIN',
   });
@@ -284,11 +283,11 @@ async function runPhase8Tests() {
   assert.strictEqual(passReset, true, 'Password reset executed successfully');
 
   // Force Logout
-  const forcedOut = adminService.forceUserLogout(newUser.id);
+  const forcedOut = await adminService.forceUserLogout(newUser.id);
   assert.strictEqual(forcedOut, true, 'User remote force-logout signal broadcasted');
 
   // Deactivate User
-  const disabled = adminService.toggleUserActive(newUser.id, false);
+  const disabled = await adminService.toggleUserActive(newUser.id, false);
   assert.strictEqual(disabled, true, 'User account deactivated');
 
   console.log('  [PASS] User provisioning, RBAC role updates, password reset & force-logout verified');
@@ -298,7 +297,7 @@ async function runPhase8Tests() {
   // ---------------------------------------------------------------------------
   console.log('\n--- 9. Testing Compliance Audit Trail & CSV Export ---');
 
-  const auditResult = adminService.getAuditLogs({ limit: 50 });
+  const auditResult = await adminService.getAuditLogs({ limit: 50 });
   assert.ok(auditResult.logs.length > 0, 'Audit logs retrieved');
   assert.ok(auditResult.total > 0, 'Total audit count calculated');
 
@@ -310,7 +309,7 @@ async function runPhase8Tests() {
   assert.ok(hasOverrideLog, 'ALLOCATION_OVERRIDE action recorded in audit log');
 
   // Export CSV
-  const csvData = adminService.exportAuditLogsCSV();
+  const csvData = await adminService.exportAuditLogsCSV();
   assert.ok(csvData.startsWith('ID,Timestamp,User Email'), 'CSV headers correctly formatted');
   assert.ok(csvData.includes('USER_CREATED'), 'CSV export contains logged administrative actions');
 
@@ -321,13 +320,13 @@ async function runPhase8Tests() {
   // ---------------------------------------------------------------------------
   console.log('\n--- 10. Testing Aggregated Executive Reports ---');
 
-  const dailyReport = adminService.getAggregatedReport('daily');
+  const dailyReport = await adminService.getAggregatedReport('daily');
   assert.strictEqual(dailyReport.timeframe, 'daily', 'Daily report timeframe verified');
   assert.strictEqual(dailyReport.coveredDays, 1, '1 day period covered');
   assert.ok(dailyReport.kpis.averageResponseTimeMinutes > 0, 'Average response time present');
   assert.ok(dailyReport.recommendations.length > 0, 'AI strategic recommendations generated');
 
-  const weeklyReport = adminService.getAggregatedReport('weekly');
+  const weeklyReport = await adminService.getAggregatedReport('weekly');
   assert.strictEqual(weeklyReport.timeframe, 'weekly', 'Weekly report timeframe verified');
   assert.strictEqual(weeklyReport.coveredDays, 7, '7 days period covered');
 
@@ -339,7 +338,7 @@ async function runPhase8Tests() {
   console.log('\n--- 11. Testing Public Emergency Broadcast Tool ---');
 
   // City-Wide Broadcast
-  const bc1 = adminService.sendBroadcastAlert(
+  const bc1 = await adminService.sendBroadcastAlert(
     {
       title: 'SEVERE WEATHER & GALE WARNING',
       message: 'High winds expected. Avoid unnecessary travel.',
@@ -352,7 +351,7 @@ async function runPhase8Tests() {
   assert.ok(bc1.recipientCount > 1000, 'Broad audience reached');
 
   // Geo-Fenced Broadcast
-  const bc2 = adminService.sendBroadcastAlert(
+  const bc2 = await adminService.sendBroadcastAlert(
     {
       title: 'LOCAL EVACUATION ORDER: SECTOR 4',
       message: 'Immediate evacuation within 1500m of chemical warehouse.',
@@ -366,7 +365,7 @@ async function runPhase8Tests() {
   assert.strictEqual(bc2.severity, 'CRITICAL');
   assert.strictEqual(bc2.radiusMeters, 1500);
 
-  const allBroadcasts = adminService.getBroadcastAlerts();
+  const allBroadcasts = await adminService.getBroadcastAlerts();
   assert.ok(allBroadcasts.length >= 2, 'Broadcast history retrieved');
 
   console.log(`  [PASS] Emergency broadcasts transmitted (City-Wide + Geo-Fenced 1500m alert)`);
@@ -376,7 +375,7 @@ async function runPhase8Tests() {
   // ---------------------------------------------------------------------------
   console.log('\n--- 12. Testing System Health & Telemetry Diagnostics ---');
 
-  const sysHealth = adminService.getSystemHealth();
+  const sysHealth = await adminService.getSystemHealth();
   assert.strictEqual(sysHealth.status, 'HEALTHY', 'System status is HEALTHY');
   assert.strictEqual(sysHealth.database.status, 'CONNECTED', 'Database connected');
   assert.ok(sysHealth.memory.heapUsedMb > 0, 'Memory metrics recorded');

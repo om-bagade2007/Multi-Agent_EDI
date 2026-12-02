@@ -42,42 +42,50 @@ export function extractToken(req: Request): string | null {
 /**
  * Middleware: Enforces user authentication via JWT access token.
  */
-export function authenticateUser(req: Request, res: Response, next: NextFunction): void {
-  const token = extractToken(req);
+export async function authenticateUser(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const token = extractToken(req);
 
-  if (!token) {
-    res.status(401).json({
-      error: 'Unauthorized: Authentication token is required.',
-      code: 'AUTH_TOKEN_MISSING',
-    });
-    return;
+    if (!token) {
+      res.status(401).json({
+        error: 'Unauthorized: Authentication token is required.',
+        code: 'AUTH_TOKEN_MISSING',
+      });
+      return;
+    }
+
+    const payload = await authService.verifyAccessToken(token);
+    if (!payload) {
+      res.status(401).json({
+        error: 'Unauthorized: Invalid, expired, or revoked access token.',
+        code: 'AUTH_TOKEN_INVALID',
+      });
+      return;
+    }
+
+    req.user = payload;
+    next();
+  } catch (err) {
+    next(err);
   }
-
-  const payload = authService.verifyAccessToken(token);
-  if (!payload) {
-    res.status(401).json({
-      error: 'Unauthorized: Invalid, expired, or revoked access token.',
-      code: 'AUTH_TOKEN_INVALID',
-    });
-    return;
-  }
-
-  req.user = payload;
-  next();
 }
 
 /**
  * Middleware: Optional user authentication (doesn't reject if unauthenticated).
  */
-export function optionalAuthenticateUser(req: Request, _res: Response, next: NextFunction): void {
-  const token = extractToken(req);
-  if (token) {
-    const payload = authService.verifyAccessToken(token);
-    if (payload) {
-      req.user = payload;
+export async function optionalAuthenticateUser(req: Request, _res: Response, next: NextFunction): Promise<void> {
+  try {
+    const token = extractToken(req);
+    if (token) {
+      const payload = await authService.verifyAccessToken(token);
+      if (payload) {
+        req.user = payload;
+      }
     }
+    next();
+  } catch {
+    next();
   }
-  next();
 }
 
 /**

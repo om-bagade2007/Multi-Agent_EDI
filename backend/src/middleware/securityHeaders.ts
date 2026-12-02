@@ -70,7 +70,7 @@ export function customSecurityHeaders(req: Request, res: Response, next: NextFun
  * Redirects insecure HTTP traffic to HTTPS in production
  */
 export function httpsEnforcementMiddleware(req: Request, res: Response, next: NextFunction): void {
-  if (config.security.enforceHttps) {
+  if (config.security.enforceHttps && req.path !== '/api/health') {
     const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
     if (!isHttps) {
       const host = req.headers.host || config.host;

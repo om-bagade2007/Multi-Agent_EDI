@@ -30,17 +30,19 @@ export interface SelectedPoliceUnitMatch {
   routeWaypoints: RouteWaypoint[];
 }
 
+export interface PoliceAgentDelegates {
+  queryPoliceUnits?: () => Promise<PoliceUnit[]> | PoliceUnit[];
+  assignPoliceUnit?: (unitId: string, incidentId: string) => Promise<boolean> | boolean;
+}
+
 export class PoliceAgent extends BaseAgent {
-  private dbQueryPoliceUnits?: () => PoliceUnit[];
-  private dbAssignPoliceUnit?: (unitId: string, incidentId: string) => boolean;
+  private dbQueryPoliceUnits?: () => Promise<PoliceUnit[]> | PoliceUnit[];
+  private dbAssignPoliceUnit?: (unitId: string, incidentId: string) => Promise<boolean> | boolean;
 
   constructor(
     publisher: AgentBusPublisher,
     subscriber: AgentBusSubscriber,
-    delegates?: {
-      queryPoliceUnits?: () => PoliceUnit[];
-      assignPoliceUnit?: (unitId: string, incidentId: string) => boolean;
-    }
+    delegates?: PoliceAgentDelegates
   ) {
     super('POLICE', publisher, subscriber);
     if (delegates) {
@@ -49,20 +51,21 @@ export class PoliceAgent extends BaseAgent {
     }
   }
 
-  public setDatabaseDelegates(delegates: {
-    queryPoliceUnits: () => PoliceUnit[];
-    assignPoliceUnit: (unitId: string, incidentId: string) => boolean;
-  }) {
+  public setDatabaseDelegates(delegates: Required<PoliceAgentDelegates>) {
     this.dbQueryPoliceUnits = delegates.queryPoliceUnits;
     this.dbAssignPoliceUnit = delegates.assignPoliceUnit;
   }
 
   protected registerEventSubscriptions(): void {
-    this.subscribeToBus(AgentEventType.RESOURCE_REQUEST, async (envelope: MessageEnvelope<ResourceRequestPayload>) => {
-      if (envelope.payload.targetAgent === 'POLICE') {
-        await this.handleResourceRequest(envelope);
-      }
-    });
+    this.subscribeToBus(
+      AgentEventType.RESOURCE_REQUEST,
+      async (envelope: MessageEnvelope<ResourceRequestPayload>) => {
+        if (envelope.payload.targetAgent === 'POLICE') {
+          await this.handleResourceRequest(envelope);
+        }
+      },
+      { consumerGroup: 'AGENT:POLICE' }
+    );
   }
 
   /**
@@ -198,7 +201,7 @@ export class PoliceAgent extends BaseAgent {
     console.log(`[Police Agent] Evaluating dispatch for Incident ${incidentId} (${incidentType}, Severity: ${severity})...`);
 
     // Retrieve active fleet via delegate or fallback
-    let allUnits = this.dbQueryPoliceUnits ? this.dbQueryPoliceUnits() : [];
+    let allUnits = this.dbQueryPoliceUnits ? await this.dbQueryPoliceUnits() : [];
 
     // Standalone fallback if database delegate not wired
     if (allUnits.length === 0) {
@@ -251,14 +254,29 @@ export class PoliceAgent extends BaseAgent {
     }
 
     const requirements = this.determineDispatchRequirements(severity, incidentType);
-    const selectedMatches = this.selectNearestUnits(
-      allUnits,
-      location.latitude,
-      location.longitude,
-      requirements
-    );
+    let claimedMatches: SelectedPoliceUnitMatch[] = [];
+    if (this.dbAssignPoliceUnit) {
+      let remainingUnits = [...allUnits];
+      while (claimedMatches.length < requirements.count && remainingUnits.length > 0) {
+        const candidates = this.selectNearestUnits(remainingUnits, location.latitude, location.longitude, {
+          ...requirements,
+          count: requirements.count - claimedMatches.length,
+        });
+        if (candidates.length === 0) break;
 
-    if (selectedMatches.length === 0) {
+        for (const m of candidates) {
+          remainingUnits = remainingUnits.filter((u) => u.id !== m.unit.id);
+          if (await this.dbAssignPoliceUnit(m.unit.id, incidentId)) {
+            claimedMatches.push(m);
+            if (claimedMatches.length >= requirements.count) break;
+          }
+        }
+      }
+    } else {
+      claimedMatches = this.selectNearestUnits(allUnits, location.latitude, location.longitude, requirements);
+    }
+
+    if (claimedMatches.length === 0) {
       console.warn(`[Police Agent] NO POLICE UNITS AVAILABLE for Incident ${incidentId}!`);
       const unavailablePayload: ResourceUnavailablePayload = {
         incidentId,
@@ -281,17 +299,10 @@ export class PoliceAgent extends BaseAgent {
     }
 
     // Lead unit represents the primary CAD unit
-    const leadMatch = selectedMatches[0];
-    const dispatchedCallSigns = selectedMatches.map((m) => `${m.unit.callSign} (${m.unit.type})`).join(', ');
+    const leadMatch = claimedMatches[0];
+    const dispatchedCallSigns = claimedMatches.map((m) => `${m.unit.callSign} (${m.unit.type})`).join(', ');
 
-    // Mark units assigned in DB
-    for (const m of selectedMatches) {
-      if (this.dbAssignPoliceUnit) {
-        this.dbAssignPoliceUnit(m.unit.id, incidentId);
-      }
-    }
-
-    this.allocatedResourcesCount += selectedMatches.length;
+    this.allocatedResourcesCount += claimedMatches.length;
 
     const allocationPayload: ResourceAllocatedPayload = {
       incidentId,
@@ -332,7 +343,7 @@ export class PoliceAgent extends BaseAgent {
     );
 
     console.log(
-      `[Police Agent] Successfully dispatched ${selectedMatches.length} unit(s) [${dispatchedCallSigns}] to Incident ${incidentId} (Lead ETA: ${leadMatch.etaMinutes} min)`
+      `[Police Agent] Successfully dispatched ${claimedMatches.length} unit(s) [${dispatchedCallSigns}] to Incident ${incidentId} (Lead ETA: ${leadMatch.etaMinutes} min)`
     );
   }
 }

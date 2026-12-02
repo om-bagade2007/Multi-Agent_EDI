@@ -40,32 +40,32 @@ async function runPhase1Tests() {
   console.log('\n--- 1. Testing Database Schema & Sample City Seed Data ---');
   await seedDatabase();
 
-  const roles = db.query('SELECT count(*) as count FROM roles');
+  const roles = await db.query('SELECT count(*) as count FROM roles');
   assert(roles[0].count >= 7, 'Roles table initialized with at least 7 RBAC roles');
 
-  const users = db.query('SELECT count(*) as count FROM users');
+  const users = await db.query('SELECT count(*) as count FROM users');
   assert(users[0].count >= 5, 'Users table seeded with admin, operators and staff');
 
-  const hospitals = db.query('SELECT * FROM hospitals');
+  const hospitals = await db.query('SELECT * FROM hospitals');
   assert(hospitals.length >= 5, '5 Hospitals seeded for Aegis Metropolis');
   assert(hospitals[0].available_beds > 0, 'Hospital bed counts are properly populated');
 
-  const policeStations = db.query('SELECT count(*) as count FROM police_stations');
+  const policeStations = await db.query('SELECT count(*) as count FROM police_stations');
   assert(policeStations[0].count >= 4, '4 Police Stations seeded across zones');
 
-  const fireStations = db.query('SELECT count(*) as count FROM fire_stations');
+  const fireStations = await db.query('SELECT count(*) as count FROM fire_stations');
   assert(fireStations[0].count >= 4, '4 Fire Stations seeded across zones');
 
-  const disasterBases = db.query('SELECT count(*) as count FROM disaster_teams');
+  const disasterBases = await db.query('SELECT count(*) as count FROM disaster_teams');
   assert(disasterBases[0].count >= 2, '2 Disaster Relief Battalions (NDRF / SDRF) seeded');
 
-  const ambulances = db.query('SELECT count(*) as count FROM ambulances');
+  const ambulances = await db.query('SELECT count(*) as count FROM ambulances');
   assert(ambulances[0].count >= 6, 'Ambulance fleet seeded with ALS/BLS units');
 
-  const policeUnits = db.query('SELECT count(*) as count FROM police_units');
+  const policeUnits = await db.query('SELECT count(*) as count FROM police_units');
   assert(policeUnits[0].count >= 5, 'Police fleet seeded with patrol and rapid response units');
 
-  const fireTrucks = db.query('SELECT count(*) as count FROM fire_trucks');
+  const fireTrucks = await db.query('SELECT count(*) as count FROM fire_trucks');
   assert(fireTrucks[0].count >= 4, 'Fire fleet seeded with pumper, ladder, and hazmat trucks');
 
   // TEST 2: Geospatial & Route Calculation Utilities

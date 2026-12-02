@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle, XCircle, RefreshCw, X, ShieldAlert } from 'lucide-react';
+import { buildApiUrl } from '../config.js';
 
 interface ReviewQueueModalProps {
   isOpen: boolean;
@@ -18,7 +19,7 @@ export const ReviewQueueModal: React.FC<ReviewQueueModalProps> = ({
 
   const fetchQueue = () => {
     setLoading(true);
-    fetch('http://localhost:5000/api/incidents/review-queue')
+    fetch(buildApiUrl('/api/incidents/review-queue'))
       .then((res) => res.json())
       .then((data) => {
         setQueue(data.reviewQueue || []);
@@ -39,7 +40,7 @@ export const ReviewQueueModal: React.FC<ReviewQueueModalProps> = ({
   const handleAction = async (incidentId: string, action: 'APPROVE' | 'REJECT') => {
     setActionInProgress(incidentId);
     try {
-      const res = await fetch(`http://localhost:5000/api/incidents/${incidentId}/review`, {
+      const res = await fetch(buildApiUrl(`/api/incidents/${incidentId}/review`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -64,14 +64,14 @@ async function runPhase3Tests() {
   assert(updatedHosp?.icuAvailableBeds === 15, 'ICU available beds successfully updated in database');
   assert(updatedHosp?.emergencyAvailableBeds === 19, 'Emergency available beds successfully updated in database');
 
-  const bedInvLog = db.queryOne(
+  const bedInvLog = await db.queryOne(
     'SELECT * FROM bed_inventory WHERE hospital_id = ? ORDER BY recorded_at DESC LIMIT 1',
     [auth!.hospital!.id]
   );
   assert(Boolean(bedInvLog), 'Bed inventory snapshot logged in bed_inventory table');
   assert(bedInvLog.occupancy_percentage > 0, `Occupancy percentage computed accurately (${bedInvLog.occupancy_percentage}%)`);
 
-  const auditLog = db.queryOne(
+  const auditLog = await db.queryOne(
     "SELECT * FROM audit_logs WHERE resource_id = ? AND action = 'HOSPITAL_BED_INVENTORY_UPDATE'",
     [auth!.hospital!.id]
   );
@@ -80,7 +80,7 @@ async function runPhase3Tests() {
 
   // TEST 3: Hospital Triage & Ranking Algorithm
   console.log('\n--- 3. Testing Hospital Triage & Ranking Algorithm ---');
-  const allHospitals = hospitalService.getAllHospitals();
+  const allHospitals = await hospitalService.getAllHospitals();
 
   // Test Case A: Severity 5 Cardiac Arrest at Central Coordinates
   const cardiacRankings = hospitalAgent.rankHospitals(
@@ -116,7 +116,7 @@ async function runPhase3Tests() {
 
   // TEST 4: Nearest Available Ambulance Selection
   console.log('\n--- 4. Testing Nearest Available Ambulance Selection (ALS vs BLS) ---');
-  const allAmbulances = hospitalService.getAllAmbulances();
+  const allAmbulances = await hospitalService.getAllAmbulances();
   const ambulanceMatchSev4 = hospitalAgent.selectNearestAmbulance(
     allAmbulances,
     18.52043,
@@ -192,7 +192,7 @@ async function runPhase3Tests() {
   assert(allocationReceived, 'Hospital Agent processed request and emitted RESOURCE_ALLOCATED');
 
   // Verify bed reservation
-  const hospAfterReservation = hospitalService.getHospitalById(auth!.hospital!.id);
+  const hospAfterReservation = await hospitalService.getHospitalById(auth!.hospital!.id);
   assert(
     hospAfterReservation!.availableBeds === initialBeds - 1,
     `Bed atomically reserved for incident (Before: ${initialBeds}, After: ${hospAfterReservation!.availableBeds})`

@@ -1,0 +1,55 @@
+services:
+  - type: web
+    name: aegis-backend
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: aegis-emergency-app
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: "8080"
+      - key: DB_PROVIDER
+        value: postgres
+      - key: DB_SSL
+        value: "true"
+      - key: DATABASE_URL
+        sync: false
+      - key: EVENT_BUS_TYPE
+        value: in-memory
+      - key: STORAGE_PROVIDER
+        value: local
+      - key: AUTO_INIT_SCHEMA
+        value: "true"
+      - key: AUTO_SEED_IF_EMPTY
+        value: "true"
+      - key: ENFORCE_HTTPS
+        value: "true"
+      - key: COOKIE_SAME_SITE
+        value: none
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: CORS_ORIGIN
+        sync: false
+      - key: ADMIN_IP_ALLOWLIST
+        value: "*"
+      - key: CAPTCHA_ENABLED
+        value: "false"
+      - key: CITY_NAME
+        value: "Pune (PMC + PCMC)"
+      - key: COVERAGE_BOUNDARY_MODE
+        value: PMC_PCMC
+      - key: CITY_CENTER_LAT
+        value: "18.520430"
+      - key: CITY_CENTER_LNG
+        value: "73.856743"
+      - key: CITY_RADIUS_KM
+        value: "25"

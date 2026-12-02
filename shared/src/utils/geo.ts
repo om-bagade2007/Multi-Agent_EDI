@@ -3,6 +3,12 @@
  */
 
 import { GeoLocation, RouteWaypoint } from '../types/index.js';
+import {
+  CoverageBoundaryMode,
+  GeoPoint,
+  PMC_PCMC_BOUNDARY_POLYGON,
+  SYSTEM_CONSTANTS,
+} from '../constants.js';
 
 const EARTH_RADIUS_KM = 6371;
 
@@ -118,5 +124,59 @@ export function isCoordinateWithinRadius(
 ): boolean {
   const dist = calculateHaversineDistanceKm(centerLat, centerLng, pointLat, pointLng);
   return dist <= maxRadiusKm;
+}
+
+/**
+ * Ray-casting point-in-polygon check for municipal coverage boundaries.
+ */
+export function isCoordinateInPolygon(
+  pointLat: number,
+  pointLng: number,
+  polygon: GeoPoint[] = PMC_PCMC_BOUNDARY_POLYGON
+): boolean {
+  if (!polygon || polygon.length < 3) return false;
+
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = polygon[i].longitude;
+    const yi = polygon[i].latitude;
+    const xj = polygon[j].longitude;
+    const yj = polygon[j].latitude;
+
+    const intersects =
+      yi > pointLat !== yj > pointLat &&
+      pointLng < ((xj - xi) * (pointLat - yi)) / (yj - yi || 1e-12) + xi;
+    if (intersects) inside = !inside;
+  }
+
+  return inside;
+}
+
+/**
+ * Checks if a coordinate lies inside the configured emergency coverage boundary
+ * (PMC + PCMC twin-city polygon by default, or circular radius fallback).
+ */
+export function isCoordinateInCoverageArea(
+  pointLat: number,
+  pointLng: number,
+  options?: {
+    mode?: CoverageBoundaryMode;
+    polygon?: GeoPoint[];
+    centerLat?: number;
+    centerLng?: number;
+    maxRadiusKm?: number;
+  }
+): boolean {
+  const mode = options?.mode ?? SYSTEM_CONSTANTS.COVERAGE_BOUNDARY_MODE;
+  if (mode === 'PMC_PCMC') {
+    return isCoordinateInPolygon(pointLat, pointLng, options?.polygon ?? PMC_PCMC_BOUNDARY_POLYGON);
+  }
+  return isCoordinateWithinRadius(
+    options?.centerLat ?? SYSTEM_CONSTANTS.DEFAULT_CENTER_LAT,
+    options?.centerLng ?? SYSTEM_CONSTANTS.DEFAULT_CENTER_LNG,
+    pointLat,
+    pointLng,
+    options?.maxRadiusKm ?? SYSTEM_CONSTANTS.DEFAULT_MAX_RADIUS_KM
+  );
 }
 

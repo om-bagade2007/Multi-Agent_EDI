@@ -2,7 +2,16 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { DatabaseSync } from 'node:sqlite';
+import pg from 'pg';
 import { config } from '../config/index.js';
+
+const { Pool, types } = pg;
+
+// Normalize PostgreSQL numeric/int8/timestamp OIDs so query rows match cross-dialect JS types
+types.setTypeParser(20, (val: string) => parseInt(val, 10)); // INT8 (e.g. COUNT(*))
+types.setTypeParser(1700, (val: string) => parseFloat(val)); // NUMERIC / DECIMAL
+types.setTypeParser(1114, (val: string) => new Date(val).toISOString()); // TIMESTAMP
+types.setTypeParser(1184, (val: string) => new Date(val).toISOString()); // TIMESTAMPTZ
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,15 +22,138 @@ export interface QueryResult<T = any> {
   lastInsertRowid?: number | bigint;
 }
 
-class DatabaseManager {
-  private sqliteDb: DatabaseSync | null = null;
-  private isInitialized = false;
+export interface RunResult {
+  changes: number;
+  lastInsertRowid: number | bigint;
+}
 
-  constructor() {
-    this.initSqlite();
+export interface DbExecutor {
+  execute(sql: string): Promise<void>;
+  query<T = any>(sql: string, params?: any[]): Promise<T[]>;
+  queryOne<T = any>(sql: string, params?: any[]): Promise<T | null>;
+  run(sql: string, params?: any[]): Promise<RunResult>;
+}
+
+/**
+ * Translates SQLite-style `?` positional placeholders into PostgreSQL `$1, $2, ...`
+ * while skipping single-quoted literals, double-quoted identifiers, and SQL comments.
+ */
+export function translateSqlForPostgres(sql: string): string {
+  let out = '';
+  let paramIndex = 1;
+  let i = 0;
+
+  while (i < sql.length) {
+    const ch = sql[i];
+    const next = sql[i + 1];
+
+    // Single-quoted string literal
+    if (ch === "'") {
+      out += ch;
+      i++;
+      while (i < sql.length) {
+        out += sql[i];
+        if (sql[i] === "'" && sql[i + 1] === "'") {
+          out += sql[i + 1];
+          i += 2;
+          continue;
+        }
+        if (sql[i] === "'") {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    // Double-quoted identifier
+    if (ch === '"') {
+      out += ch;
+      i++;
+      while (i < sql.length) {
+        out += sql[i];
+        if (sql[i] === '"' && sql[i + 1] === '"') {
+          out += sql[i + 1];
+          i += 2;
+          continue;
+        }
+        if (sql[i] === '"') {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+
+    // Line comment --
+    if (ch === '-' && next === '-') {
+      while (i < sql.length && sql[i] !== '\n') {
+        out += sql[i];
+        i++;
+      }
+      continue;
+    }
+
+    // Block comment /* ... */
+    if (ch === '/' && next === '*') {
+      out += '/*';
+      i += 2;
+      while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) {
+        out += sql[i];
+        i++;
+      }
+      if (i < sql.length) {
+        out += '*/';
+        i += 2;
+      }
+      continue;
+    }
+
+    // Positional placeholder ?
+    if (ch === '?') {
+      out += `$${paramIndex++}`;
+      i++;
+      continue;
+    }
+
+    out += ch;
+    i++;
   }
 
-  private initSqlite() {
+  return out;
+}
+
+function sanitizeSqliteParams(params: any[]): any[] {
+  return params.map((p) => {
+    if (p === undefined) return null;
+    if (typeof p === 'boolean') return p ? 1 : 0;
+    if (p instanceof Date) return p.toISOString();
+    return p;
+  });
+}
+
+function sanitizePostgresParams(params: any[]): any[] {
+  return params.map((p) => (p === undefined ? null : p));
+}
+
+class DatabaseManager implements DbExecutor {
+  private provider: 'postgres' | 'sqlite';
+  private sqliteDb: DatabaseSync | null = null;
+  private pgPool: pg.Pool | null = null;
+  private sqliteTxQueue: Promise<any> = Promise.resolve();
+
+  constructor() {
+    this.provider = config.db.provider === 'postgres' ? 'postgres' : 'sqlite';
+    if (this.provider === 'postgres') {
+      this.initPostgres();
+    } else {
+      this.initSqlite();
+    }
+  }
+
+  private initSqlite(): void {
     try {
       const dbPath = config.db.sqlitePath;
       const dbDir = path.dirname(dbPath);
@@ -29,69 +161,239 @@ class DatabaseManager {
         fs.mkdirSync(dbDir, { recursive: true });
       }
       this.sqliteDb = new DatabaseSync(dbPath);
-      // Enable foreign keys and WAL mode for high concurrent throughput
       this.sqliteDb.exec('PRAGMA foreign_keys = ON;');
       this.sqliteDb.exec('PRAGMA journal_mode = WAL;');
-      this.isInitialized = true;
     } catch (err) {
       console.error('[DB] Failed to initialize SQLite database:', err);
       throw err;
     }
   }
 
-  public getRawDb(): DatabaseSync {
-    if (!this.sqliteDb) {
-      throw new Error('[DB] Database is not initialized');
+  private initPostgres(): void {
+    try {
+      const poolConfig: pg.PoolConfig = {
+        connectionString: config.db.url,
+        max: config.db.poolMax,
+        idleTimeoutMillis: 30_000,
+        connectionTimeoutMillis: 10_000,
+      };
+
+      if (config.db.cloudSqlInstance) {
+        poolConfig.host = `/cloudsql/${config.db.cloudSqlInstance}`;
+      }
+
+      if (config.db.ssl) {
+        poolConfig.ssl = { rejectUnauthorized: false };
+      }
+
+      this.pgPool = new Pool(poolConfig);
+      this.pgPool.on('error', (err) => {
+        console.error('[DB] Unexpected PostgreSQL pool error:', err);
+      });
+    } catch (err) {
+      console.error('[DB] Failed to initialize PostgreSQL pool:', err);
+      throw err;
     }
-    return this.sqliteDb;
   }
 
-  public execute(sql: string): void {
-    if (!this.sqliteDb) throw new Error('[DB] Database is not initialized');
+  public getProvider(): 'postgres' | 'sqlite' {
+    return this.provider;
+  }
+
+  public isPostgres(): boolean {
+    return this.provider === 'postgres';
+  }
+
+  /**
+   * Formats boolean parameters consistently for both PostgreSQL (boolean) and SQLite (1/0).
+   */
+  public bool(value: boolean): boolean | number {
+    return this.isPostgres() ? Boolean(value) : value ? 1 : 0;
+  }
+
+  /**
+   * Formats optional boolean parameters for COALESCE(?, col) updates.
+   */
+  public optBool(value: boolean | undefined): boolean | number | null {
+    if (value === undefined || value === null) return null;
+    return this.bool(value);
+  }
+
+  /**
+   * Normalizes JSONB objects (PostgreSQL) or JSON strings (SQLite).
+   */
+  public parseJson<T>(value: unknown, fallback: T): T {
+    if (value === null || value === undefined || value === '') return fallback;
+    if (typeof value === 'string') {
+      try {
+        return JSON.parse(value) as T;
+      } catch {
+        return fallback;
+      }
+    }
+    return value as T;
+  }
+
+  public async execute(sql: string): Promise<void> {
+    if (this.provider === 'postgres') {
+      if (!this.pgPool) throw new Error('[DB] PostgreSQL pool is not initialized');
+      await this.pgPool.query(sql);
+      return;
+    }
+    if (!this.sqliteDb) throw new Error('[DB] SQLite database is not initialized');
     this.sqliteDb.exec(sql);
   }
 
-  public query<T = any>(sql: string, params: any[] = []): T[] {
-    if (!this.sqliteDb) throw new Error('[DB] Database is not initialized');
+  public async query<T = any>(sql: string, params: any[] = []): Promise<T[]> {
+    if (this.provider === 'postgres') {
+      if (!this.pgPool) throw new Error('[DB] PostgreSQL pool is not initialized');
+      const pgSql = translateSqlForPostgres(sql);
+      const res = await this.pgPool.query(pgSql, sanitizePostgresParams(params));
+      return res.rows as T[];
+    }
+    if (!this.sqliteDb) throw new Error('[DB] SQLite database is not initialized');
     const stmt = this.sqliteDb.prepare(sql);
-    return stmt.all(...params) as T[];
+    return stmt.all(...sanitizeSqliteParams(params)) as T[];
   }
 
-  public queryOne<T = any>(sql: string, params: any[] = []): T | null {
-    if (!this.sqliteDb) throw new Error('[DB] Database is not initialized');
-    const stmt = this.sqliteDb.prepare(sql);
-    const result = stmt.get(...params);
-    return (result as T) || null;
+  public async queryOne<T = any>(sql: string, params: any[] = []): Promise<T | null> {
+    const rows = await this.query<T>(sql, params);
+    return rows[0] ?? null;
   }
 
-  public run(sql: string, params: any[] = []): { changes: number; lastInsertRowid: number | bigint } {
-    if (!this.sqliteDb) throw new Error('[DB] Database is not initialized');
+  public async run(sql: string, params: any[] = []): Promise<RunResult> {
+    if (this.provider === 'postgres') {
+      if (!this.pgPool) throw new Error('[DB] PostgreSQL pool is not initialized');
+      const pgSql = translateSqlForPostgres(sql);
+      const res = await this.pgPool.query(pgSql, sanitizePostgresParams(params));
+      return {
+        changes: res.rowCount ?? 0,
+        lastInsertRowid: 0,
+      };
+    }
+    if (!this.sqliteDb) throw new Error('[DB] SQLite database is not initialized');
     const stmt = this.sqliteDb.prepare(sql);
-    const result = stmt.run(...params);
+    const result = stmt.run(...sanitizeSqliteParams(params));
     return {
       changes: Number(result.changes),
       lastInsertRowid: result.lastInsertRowid,
     };
   }
 
-  public initializeSchema(): void {
-    const schemaPath = path.resolve(__dirname, 'sqlite-schema.sql');
+  /**
+   * Executes a callback inside an ACID database transaction.
+   * Uses a dedicated PostgreSQL PoolClient (BEGIN/COMMIT/ROLLBACK) or serialized SQLite BEGIN IMMEDIATE.
+   */
+  public async transaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
+    if (this.provider === 'postgres') {
+      if (!this.pgPool) throw new Error('[DB] PostgreSQL pool is not initialized');
+      const client = await this.pgPool.connect();
+      const txExecutor: DbExecutor = {
+        execute: async (sql: string) => {
+          await client.query(sql);
+        },
+        query: async <R = any>(sql: string, params: any[] = []): Promise<R[]> => {
+          const res = await client.query(translateSqlForPostgres(sql), sanitizePostgresParams(params));
+          return res.rows as R[];
+        },
+        queryOne: async <R = any>(sql: string, params: any[] = []): Promise<R | null> => {
+          const res = await client.query(translateSqlForPostgres(sql), sanitizePostgresParams(params));
+          return (res.rows[0] as R) ?? null;
+        },
+        run: async (sql: string, params: any[] = []): Promise<RunResult> => {
+          const res = await client.query(translateSqlForPostgres(sql), sanitizePostgresParams(params));
+          return {
+            changes: res.rowCount ?? 0,
+            lastInsertRowid: 0,
+          };
+        },
+      };
+
+      try {
+        await client.query('BEGIN');
+        const result = await fn(txExecutor);
+        await client.query('COMMIT');
+        return result;
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw err;
+      } finally {
+        client.release();
+      }
+    }
+
+    // Serialize SQLite async transactions on the single local connection
+    const runTx = async (): Promise<T> => {
+      if (!this.sqliteDb) throw new Error('[DB] SQLite database is not initialized');
+      const sqlite = this.sqliteDb;
+      const txExecutor: DbExecutor = {
+        execute: async (sql: string) => {
+          sqlite.exec(sql);
+        },
+        query: async <R = any>(sql: string, params: any[] = []): Promise<R[]> => {
+          const stmt = sqlite.prepare(sql);
+          return stmt.all(...sanitizeSqliteParams(params)) as R[];
+        },
+        queryOne: async <R = any>(sql: string, params: any[] = []): Promise<R | null> => {
+          const stmt = sqlite.prepare(sql);
+          return ((stmt.get(...sanitizeSqliteParams(params)) as R) ?? null);
+        },
+        run: async (sql: string, params: any[] = []): Promise<RunResult> => {
+          const stmt = sqlite.prepare(sql);
+          const res = stmt.run(...sanitizeSqliteParams(params));
+          return {
+            changes: Number(res.changes),
+            lastInsertRowid: res.lastInsertRowid,
+          };
+        },
+      };
+
+      sqlite.exec('BEGIN IMMEDIATE;');
+      try {
+        const result = await fn(txExecutor);
+        sqlite.exec('COMMIT;');
+        return result;
+      } catch (err) {
+        try {
+          sqlite.exec('ROLLBACK;');
+        } catch {
+          // Ignore rollback error if transaction already closed
+        }
+        throw err;
+      }
+    };
+
+    const next = this.sqliteTxQueue.then(runTx, runTx);
+    this.sqliteTxQueue = next.catch(() => undefined);
+    return next;
+  }
+
+  public async initializeSchema(): Promise<void> {
+    const schemaFile = this.isPostgres() ? 'schema.sql' : 'sqlite-schema.sql';
+    const schemaPath = path.resolve(__dirname, schemaFile);
     if (!fs.existsSync(schemaPath)) {
       throw new Error(`[DB] Schema file not found at ${schemaPath}`);
     }
     const schemaSql = fs.readFileSync(schemaPath, 'utf8');
-    this.execute(schemaSql);
-    console.log('[DB] Schema initialized successfully.');
+    await this.execute(schemaSql);
+    console.log(`[DB] ${this.provider.toUpperCase()} schema initialized successfully.`);
   }
 
-  public close(): void {
+  public async healthCheck(): Promise<boolean> {
+    const row = await this.queryOne<{ ok: number }>('SELECT 1 as ok');
+    return Boolean(row && Number(row.ok) === 1);
+  }
+
+  public async close(): Promise<void> {
+    if (this.pgPool) {
+      await this.pgPool.end();
+      this.pgPool = null;
+    }
     if (this.sqliteDb) {
       this.sqliteDb.close();
       this.sqliteDb = null;
-      this.isInitialized = false;
     }
   }
 }
 
 export const db = new DatabaseManager();
-

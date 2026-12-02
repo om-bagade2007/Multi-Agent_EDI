@@ -80,3 +80,7 @@ flutter_mobile/android/.kotlin/
 # Antigravity agent temp/scratch (keep artifacts clean)
 scratch/
 .system_generated/
+
+# Local evidence upload fallback & Firebase CLI cache
+uploads/
+.firebase/

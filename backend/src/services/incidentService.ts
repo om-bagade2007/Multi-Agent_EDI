@@ -1,5 +1,6 @@
 import { db } from '../db/index.js';
 import { eventBus } from './eventBus.js';
+import { config } from '../config/index.js';
 import {
   Incident,
   AgentEventType,
@@ -9,7 +10,6 @@ import {
   IncidentType,
 } from '@emergency/shared';
 import { MasterCoordinatorAgent } from '@emergency/agents';
-
 import { disasterService } from './disasterService.js';
 
 export class IncidentService {
@@ -18,11 +18,13 @@ export class IncidentService {
   constructor() {
     this.masterAgent = new MasterCoordinatorAgent(
       async (envelope) => eventBus.publish(envelope),
-      (eventType, handler) => eventBus.subscribe(eventType, handler)
+      (eventType, handler, options) => eventBus.subscribe(eventType, handler, options)
     );
 
+    this.masterAgent.setCoverageMode(config.city.coverageMode);
     this.masterAgent.setDatabaseDelegates({
       logDecision: (log) => disasterService.recordAgentLog(log),
+      queryRecentIncidents: (sinceIso) => this.getRecentIncidentsForDuplicateCheck(sinceIso),
     });
 
     this.masterAgent.start().catch((err) => {
@@ -32,6 +34,22 @@ export class IncidentService {
 
   public getMasterAgent(): MasterCoordinatorAgent {
     return this.masterAgent;
+  }
+
+  /**
+   * Queries recent non-duplicate, non-rejected incidents from the database
+   * so duplicate detection works across Cloud Run instances.
+   */
+  public async getRecentIncidentsForDuplicateCheck(sinceIso: string): Promise<Incident[]> {
+    const rows = await db.query(
+      `SELECT * FROM incidents
+       WHERE created_at >= ?
+         AND status NOT IN ('REJECTED', 'DUPLICATE', 'RESOLVED')
+       ORDER BY created_at DESC
+       LIMIT 200`,
+      [sinceIso]
+    );
+    return rows.map((r) => this.mapRowToIncident(r));
   }
 
   /**
@@ -79,7 +97,8 @@ export class IncidentService {
         phone: data.reporter.phone || '',
         ipAddress: data.reporter.ipAddress || '',
         userAgent: data.reporter.userAgent || '',
-        isRegisteredUser: false,
+        isRegisteredUser: Boolean(data.reporter.isRegisteredUser),
+        userId: data.reporter.userId,
       },
       mediaUrls: data.mediaUrls || [],
       audioUrl: data.audioUrl,
@@ -125,63 +144,65 @@ export class IncidentService {
       };
     }
 
-    // 2. Persist in Database
-    db.run(
-      `INSERT INTO incidents (
-        id, tracking_number, type, title, description, severity, latitude, longitude,
-        address, landmark, reporter_name, reporter_phone, reporter_ip, media_urls, audio_url,
-        status, confidence_score, is_duplicate, duplicate_of_id, activated_agents, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        incident.id,
-        incident.trackingNumber,
-        incident.type,
-        incident.title,
-        incident.description,
-        incident.severity,
-        incident.location.latitude,
-        incident.location.longitude,
-        incident.location.address || '',
-        incident.location.landmark || '',
-        incident.reporter.name || '',
-        incident.reporter.phone || '',
-        incident.reporter.ipAddress || '',
-        JSON.stringify(incident.mediaUrls || []),
-        incident.audioUrl || '',
-        incident.status,
-        incident.confidenceScore,
-        evaluation.isDuplicate ? 1 : 0,
-        evaluation.duplicateOfId || null,
-        JSON.stringify(incident.activatedAgents),
-        incident.createdAt,
-        incident.updatedAt,
-      ]
-    );
+    // 2. Persist in Database atomically with initial decision log
+    await db.transaction(async (tx) => {
+      await tx.run(
+        `INSERT INTO incidents (
+          id, tracking_number, type, title, description, severity, latitude, longitude,
+          address, landmark, reporter_name, reporter_phone, reporter_ip, reporter_user_id, media_urls, audio_url,
+          status, confidence_score, is_duplicate, duplicate_of_id, activated_agents, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          incident.id,
+          incident.trackingNumber,
+          incident.type,
+          incident.title,
+          incident.description,
+          incident.severity,
+          incident.location.latitude,
+          incident.location.longitude,
+          incident.location.address || '',
+          incident.location.landmark || '',
+          incident.reporter.name || '',
+          incident.reporter.phone || '',
+          incident.reporter.ipAddress || '',
+          incident.reporter.userId || null,
+          JSON.stringify(incident.mediaUrls || []),
+          incident.audioUrl || '',
+          incident.status,
+          incident.confidenceScore,
+          db.bool(Boolean(evaluation.isDuplicate)),
+          evaluation.duplicateOfId || null,
+          JSON.stringify(incident.activatedAgents),
+          incident.createdAt,
+          incident.updatedAt,
+        ]
+      );
 
-    // 3. Log Master Agent Decision in agent_logs
-    db.run(
-      `INSERT INTO agent_logs (
-        id, incident_id, agent_role, event_type, severity_level, summary, decision_reason,
-        input_payload, output_payload, execution_duration_ms, conflict_resolved
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-        incident.id,
-        'MASTER',
-        'INCIDENT_EVALUATION',
-        incident.severity,
-        `Incident ${incident.trackingNumber} classified as ${incident.status}`,
-        evaluation.reasons.join(' | '),
-        JSON.stringify({ type: incident.type, severity: incident.severity, location: incident.location }),
-        JSON.stringify(evaluation),
-        15,
-        0,
-      ]
-    );
+      await tx.run(
+        `INSERT INTO agent_logs (
+          id, incident_id, agent_role, event_type, severity_level, summary, decision_reason,
+          input_payload, output_payload, execution_duration_ms, conflict_resolved
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+          incident.id,
+          'MASTER',
+          'INCIDENT_EVALUATION',
+          incident.severity,
+          `Incident ${incident.trackingNumber} classified as ${incident.status}`,
+          evaluation.reasons.join(' | '),
+          JSON.stringify({ type: incident.type, severity: incident.severity, location: incident.location }),
+          JSON.stringify(evaluation),
+          15,
+          db.bool(false),
+        ]
+      );
+    });
 
-    // 4. Publish to event bus for real-time WebSocket streaming & agent activation
+    // 3. Publish to event bus for real-time WebSocket streaming & agent activation
     const envelope: MessageEnvelope<IncidentCreatedPayload> = {
-      messageId: `msg-inc-${Date.now()}`,
+      messageId: `msg-inc-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       correlationId: incident.id,
       timestamp: now,
       sender: 'API_GATEWAY',
@@ -202,42 +223,58 @@ export class IncidentService {
   /**
    * Retrieves active incidents
    */
-  public getIncidents(filters?: { status?: string; limit?: number }): Incident[] {
+  public async getIncidents(filters?: {
+    status?: string;
+    limit?: number;
+    reporterUserId?: string;
+  }): Promise<Incident[]> {
     let sql = 'SELECT * FROM incidents';
+    const conditions: string[] = [];
     const params: any[] = [];
 
     if (filters?.status) {
-      sql += ' WHERE status = ?';
+      conditions.push('status = ?');
       params.push(filters.status);
+    }
+
+    if (filters?.reporterUserId) {
+      conditions.push('reporter_user_id = ?');
+      params.push(filters.reporterUserId);
+    }
+
+    if (conditions.length > 0) {
+      sql += ` WHERE ${conditions.join(' AND ')}`;
     }
 
     sql += ' ORDER BY created_at DESC LIMIT ?';
     params.push(filters?.limit || 50);
 
-    const rows = db.query(sql, params);
-    return rows.map(this.mapRowToIncident);
+    const rows = await db.query(sql, params);
+    return rows.map((r) => this.mapRowToIncident(r));
   }
 
   /**
    * Retrieves suspicious incidents awaiting manual review
    */
-  public getReviewQueue(): Incident[] {
-    const rows = db.query("SELECT * FROM incidents WHERE status = 'SUSPICIOUS' ORDER BY created_at DESC");
-    return rows.map(this.mapRowToIncident);
+  public async getReviewQueue(): Promise<Incident[]> {
+    const rows = await db.query("SELECT * FROM incidents WHERE status = 'SUSPICIOUS' ORDER BY created_at DESC");
+    return rows.map((r) => this.mapRowToIncident(r));
   }
 
   /**
    * Retrieves single incident with allocations and agent logs
    */
-  public getIncidentById(id: string): { incident: Incident | null; allocations: any[]; logs: any[] } {
-    const row = db.queryOne('SELECT * FROM incidents WHERE id = ? OR tracking_number = ?', [id, id]);
+  public async getIncidentById(id: string): Promise<{ incident: Incident | null; allocations: any[]; logs: any[] }> {
+    const row = await db.queryOne('SELECT * FROM incidents WHERE id = ? OR tracking_number = ?', [id, id]);
     if (!row) {
       return { incident: null, allocations: [], logs: [] };
     }
 
     const incident = this.mapRowToIncident(row);
-    const allocations = db.query('SELECT * FROM allocations WHERE incident_id = ? ORDER BY dispatched_at ASC', [incident.id]);
-    const logs = db.query('SELECT * FROM agent_logs WHERE incident_id = ? ORDER BY created_at ASC', [incident.id]);
+    const [allocations, logs] = await Promise.all([
+      db.query('SELECT * FROM allocations WHERE incident_id = ? ORDER BY dispatched_at ASC', [incident.id]),
+      db.query('SELECT * FROM agent_logs WHERE incident_id = ? ORDER BY created_at ASC', [incident.id]),
+    ]);
 
     return { incident, allocations, logs };
   }
@@ -245,15 +282,19 @@ export class IncidentService {
   /**
    * Reviews and overrides a suspicious incident
    */
-  public async reviewIncident(id: string, action: 'APPROVE' | 'REJECT', operatorId = 'operator-admin', notes?: string): Promise<Incident | null> {
-    const row = db.queryOne('SELECT * FROM incidents WHERE id = ?', [id]);
+  public async reviewIncident(
+    id: string,
+    action: 'APPROVE' | 'REJECT',
+    operatorId = 'operator-admin',
+    notes?: string
+  ): Promise<Incident | null> {
+    const row = await db.queryOne('SELECT * FROM incidents WHERE id = ?', [id]);
     if (!row) return null;
 
     const incident = this.mapRowToIncident(row);
     await this.masterAgent.handleManualReviewAction(incident, action, operatorId, notes);
 
-    // Update DB
-    db.run(
+    await db.run(
       'UPDATE incidents SET status = ?, confidence_score = ?, activated_agents = ?, updated_at = ? WHERE id = ?',
       [
         incident.status,
@@ -264,15 +305,17 @@ export class IncidentService {
       ]
     );
 
-    // Add audit log safely checking foreign key reference
-    const user = db.queryOne<{ id: string; email: string }>('SELECT id, email FROM users WHERE id = ? OR email = ?', [operatorId, operatorId]);
+    const user = await db.queryOne<{ id: string; email: string }>(
+      'SELECT id, email FROM users WHERE id = ? OR email = ?',
+      [operatorId, operatorId]
+    );
     const validUserId = user ? user.id : null;
     const userEmail = user ? user.email : operatorId;
 
-    db.run(
+    await db.run(
       'INSERT INTO audit_logs (id, user_id, user_email, action, resource_type, resource_id, status) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [
-        `audit-review-${Date.now()}`,
+        `audit-review-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
         validUserId,
         userEmail,
         `INCIDENT_MANUAL_REVIEW_${action}`,
@@ -286,14 +329,8 @@ export class IncidentService {
   }
 
   private mapRowToIncident(row: any): Incident {
-    let mediaUrls: string[] = [];
-    let activatedAgents: any[] = [];
-    try {
-      mediaUrls = typeof row.media_urls === 'string' ? JSON.parse(row.media_urls) : row.media_urls || [];
-      activatedAgents = typeof row.activated_agents === 'string' ? JSON.parse(row.activated_agents) : row.activated_agents || [];
-    } catch {
-      // Fallback
-    }
+    const mediaUrls = db.parseJson<string[]>(row.media_urls, []);
+    const activatedAgents = db.parseJson<any[]>(row.activated_agents, []);
 
     return {
       id: row.id,
@@ -303,8 +340,8 @@ export class IncidentService {
       description: row.description,
       severity: row.severity,
       location: {
-        latitude: row.latitude,
-        longitude: row.longitude,
+        latitude: Number(row.latitude),
+        longitude: Number(row.longitude),
         address: row.address,
         landmark: row.landmark,
       },
@@ -318,7 +355,7 @@ export class IncidentService {
       mediaUrls,
       audioUrl: row.audio_url,
       status: row.status,
-      confidenceScore: row.confidence_score,
+      confidenceScore: Number(row.confidence_score),
       activatedAgents,
       createdAt: row.created_at,
       updatedAt: row.updated_at,

@@ -14,8 +14,9 @@ import {
   ResourceKind,
   ConflictResolutionRecord,
   AgentLog,
+  CoverageBoundaryMode,
   calculateHaversineDistanceKm,
-  isCoordinateWithinRadius,
+  isCoordinateInCoverageArea,
   SYSTEM_CONSTANTS,
 } from '@emergency/shared';
 
@@ -28,40 +29,55 @@ export interface VerificationResult {
   activatedAgents: AgentRole[];
 }
 
+export interface MasterAgentDelegates {
+  logDecision?: (log: AgentLog) => Promise<void> | void;
+  queryRecentIncidents?: (sinceIso: string) => Promise<Incident[]> | Incident[];
+}
+
 export class MasterCoordinatorAgent extends BaseAgent {
-  // In-memory cache of recent active incidents for rapid duplicate checking & sanity
+  // In-memory cache of recent active incidents for rapid duplicate checking & standalone unit tests
   private activeIncidents: Map<string, Incident> = new Map();
   // IP / Device submission timestamps for rate-limiting
   private reporterSubmissionHistory: Map<string, number[]> = new Map();
   // Set of already-escalated incident IDs to prevent cyclic escalation loops
   private escalatedIncidents: Set<string> = new Set();
-  // Database delegate for explainability decision logging
-  private dbLogDecision?: (log: AgentLog) => void;
+  // Database delegates
+  private dbLogDecision?: (log: AgentLog) => Promise<void> | void;
+  private dbQueryRecentIncidents?: (sinceIso: string) => Promise<Incident[]> | Incident[];
+  private coverageMode: CoverageBoundaryMode = SYSTEM_CONSTANTS.COVERAGE_BOUNDARY_MODE;
 
   constructor(
     publisher: AgentBusPublisher,
     subscriber: AgentBusSubscriber,
-    delegates?: {
-      logDecision?: (log: AgentLog) => void;
-    }
+    delegates?: MasterAgentDelegates
   ) {
     super('MASTER', publisher, subscriber);
     if (delegates) {
       this.dbLogDecision = delegates.logDecision;
+      this.dbQueryRecentIncidents = delegates.queryRecentIncidents;
     }
   }
 
-  public setDatabaseDelegates(delegates: {
-    logDecision?: (log: AgentLog) => void;
-  }): void {
+  public setDatabaseDelegates(delegates: MasterAgentDelegates): void {
     this.dbLogDecision = delegates.logDecision;
+    this.dbQueryRecentIncidents = delegates.queryRecentIncidents;
+  }
+
+  public setCoverageMode(mode: CoverageBoundaryMode): void {
+    this.coverageMode = mode;
   }
 
   protected registerEventSubscriptions(): void {
+    const group = { consumerGroup: 'AGENT:MASTER' };
+
     // 1. Listen for new incident reports from Web, Mobile, or Operators
-    this.subscribeToBus(AgentEventType.INCIDENT_CREATED, async (envelope: MessageEnvelope<IncidentCreatedPayload>) => {
-      await this.handleIncidentCreated(envelope);
-    });
+    this.subscribeToBus(
+      AgentEventType.INCIDENT_CREATED,
+      async (envelope: MessageEnvelope<IncidentCreatedPayload>) => {
+        await this.handleIncidentCreated(envelope);
+      },
+      group
+    );
 
     // 2. Listen for resource allocations reported by sub-agents
     this.subscribeToBus(AgentEventType.RESOURCE_ALLOCATED, (envelope: MessageEnvelope<any>) => {
@@ -69,14 +85,22 @@ export class MasterCoordinatorAgent extends BaseAgent {
     });
 
     // 3. Listen for resource unavailable notifications
-    this.subscribeToBus(AgentEventType.RESOURCE_UNAVAILABLE, (envelope: MessageEnvelope<any>) => {
-      this.handleResourceUnavailable(envelope);
-    });
+    this.subscribeToBus(
+      AgentEventType.RESOURCE_UNAVAILABLE,
+      async (envelope: MessageEnvelope<any>) => {
+        await this.handleResourceUnavailable(envelope);
+      },
+      group
+    );
 
     // 4. Listen for escalations from sub-agents
-    this.subscribeToBus(AgentEventType.ESCALATION, (envelope: MessageEnvelope<any>) => {
-      this.handleEscalation(envelope);
-    });
+    this.subscribeToBus(
+      AgentEventType.ESCALATION,
+      async (envelope: MessageEnvelope<any>) => {
+        await this.handleEscalation(envelope);
+      },
+      group
+    );
 
     // 5. Listen for incident resolution
     this.subscribeToBus(AgentEventType.INCIDENT_RESOLVED, (envelope: MessageEnvelope<{ incidentId: string }>) => {
@@ -92,18 +116,16 @@ export class MasterCoordinatorAgent extends BaseAgent {
     const reasons: string[] = [];
     let score = 50; // Neutral baseline
 
-    // 1. Location Sanity Check
-    const isWithinCity = isCoordinateWithinRadius(
-      SYSTEM_CONSTANTS.DEFAULT_CENTER_LAT,
-      SYSTEM_CONSTANTS.DEFAULT_CENTER_LNG,
+    // 1. Location Sanity Check (PMC + PCMC municipal boundary or configured radius)
+    const isWithinCity = isCoordinateInCoverageArea(
       incident.location.latitude,
       incident.location.longitude,
-      SYSTEM_CONSTANTS.DEFAULT_MAX_RADIUS_KM
+      { mode: this.coverageMode }
     );
 
     if (isWithinCity) {
       score += 15;
-      reasons.push('Location sanity check passed (within municipal coverage radius)');
+      reasons.push(`Location sanity check passed (within ${this.coverageMode === 'PMC_PCMC' ? 'PMC + PCMC twin-city' : 'municipal'} coverage boundary)`);
     } else {
       score -= 35;
       reasons.push('Location outside normal coverage boundary or coordinate anomaly');
@@ -151,8 +173,8 @@ export class MasterCoordinatorAgent extends BaseAgent {
     // Bound score strictly between 0 and 100
     const confidenceScore = Math.min(100, Math.max(0, score));
 
-    // 4. Duplicate Detection (300m radius and compatible incident type)
-    const duplicateMatch = this.findDuplicate(incident);
+    // 4. Duplicate Detection (300m radius across active cache + shared DB)
+    const duplicateMatch = await this.findDuplicate(incident);
     let isDuplicate = false;
     let duplicateOfId: string | undefined;
 
@@ -318,9 +340,26 @@ export class MasterCoordinatorAgent extends BaseAgent {
     }
   }
 
-  private findDuplicate(newIncident: Incident): { id: string; trackingNumber: string; distanceMeters: number } | null {
-    for (const active of this.activeIncidents.values()) {
+  private async findDuplicate(newIncident: Incident): Promise<{ id: string; trackingNumber: string; distanceMeters: number } | null> {
+    const candidates = new Map<string, Incident>(this.activeIncidents);
+
+    if (this.dbQueryRecentIncidents) {
+      try {
+        const sinceIso = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+        const dbIncidents = await this.dbQueryRecentIncidents(sinceIso);
+        for (const inc of dbIncidents) {
+          if (!candidates.has(inc.id)) {
+            candidates.set(inc.id, inc);
+          }
+        }
+      } catch (err) {
+        console.warn('[Master Agent] Failed to query recent incidents from DB for duplicate check:', err);
+      }
+    }
+
+    for (const active of candidates.values()) {
       if (active.id === newIncident.id) continue;
+      if (['REJECTED', 'DUPLICATE', 'RESOLVED'].includes(active.status)) continue;
 
       const distKm = calculateHaversineDistanceKm(
         newIncident.location.latitude,
@@ -331,7 +370,6 @@ export class MasterCoordinatorAgent extends BaseAgent {
 
       const distMeters = Math.round(distKm * 1000);
       if (distMeters <= 300) {
-        // High likelihood of duplicate report for the same incident
         return {
           id: active.id,
           trackingNumber: active.trackingNumber,
@@ -421,7 +459,6 @@ export class MasterCoordinatorAgent extends BaseAgent {
 
     console.warn(`[Master Agent] Resource unavailable reported by Agent:${envelope.sender} for incident ${envelope.correlationId}. Triggering auto-escalation.`);
 
-    // Automatically trigger mutual aid / disaster escalation
     await this.emitEvent(
       AgentEventType.ESCALATION,
       'DISASTER',
@@ -439,7 +476,7 @@ export class MasterCoordinatorAgent extends BaseAgent {
     );
 
     if (this.dbLogDecision) {
-      this.dbLogDecision({
+      await this.dbLogDecision({
         id: `log-master-esc-${Date.now()}`,
         incidentId: envelope.correlationId,
         agentRole: 'MASTER',
@@ -527,7 +564,7 @@ export class MasterCoordinatorAgent extends BaseAgent {
     );
 
     if (this.dbLogDecision) {
-      this.dbLogDecision({
+      await this.dbLogDecision({
         id: `log-conflict-${Date.now()}`,
         incidentId: winner.id,
         agentRole: 'MASTER',

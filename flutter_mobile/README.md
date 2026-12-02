@@ -1,10 +1,10 @@
-# Aegis Flutter Mobile App
+# Aegis Citizen Flutter App
 
-This Flutter client is maintained beside the existing React Native/Expo app in `mobile/`. It uses the existing backend API and does not replace or alter either web client.
+This Flutter client is a citizens-only login and complaint-reporting mobile app maintained beside the React Native/Expo client in `mobile/`. It connects to the Aegis backend API and focuses strictly on citizen sign-in, complaint/SOS filing with sample templates, and complaint status tracking.
 
 ## Requirements
 
-- Flutter SDK and Dart (the project currently requires Dart 3.13 or newer)
+- Flutter SDK and Dart (the project requires Dart 3.13 or newer)
 - Android Studio with Android SDK for Android builds, or Xcode on macOS for iOS builds
 - The Aegis backend running and reachable from the device
 
@@ -18,7 +18,7 @@ flutter pub get
 flutter run --dart-define=API_BASE_URL=http://10.0.2.2:5000
 ```
 
-`10.0.2.2` maps to the host computer from the Android emulator. The app also has a **Server** tab where you can set and test the backend URL; the setting is saved on the device.
+`10.0.2.2` maps to the host computer from the Android emulator. You can change and test the backend URL directly from the **Server** button on the Login screen or in the **Account** tab after signing in.
 
 Start the backend from a second terminal at the repository root:
 
@@ -32,30 +32,22 @@ For a USB-connected physical Android device, forward the backend port from anoth
 adb reverse tcp:5000 tcp:5000
 ```
 
-In the app's **Server** tab, set the URL to `http://127.0.0.1:5000` and tap **Save and test connection**. Alternatively, when both devices are on the same Wi-Fi, set the URL to your computer's Wi-Fi IPv4 address, for example:
+Set the server URL in the app to `http://127.0.0.1:5000` and tap **Save and test connection**. Alternatively, when both devices are on the same Wi-Fi, set the URL to your computer's Wi-Fi IPv4 address (for example `http://192.168.1.20:5000`).
 
-```powershell
-flutter run --dart-define=API_BASE_URL=http://192.168.1.20:5000
-```
+## Sample citizen account
 
-`10.0.2.2` does not work on a physical phone. The backend must be running, and the computer firewall must allow the connection. For release builds, configure an HTTPS backend URL.
+Seeded backend databases (`npm run seed`) include the sample citizen account pre-filled on the login screen:
 
-## Included client features
+- **Email:** `citizen.user@aegis.gov`
+- **Password:** `emergency123`
+- **Name:** `Priya Sharma (Citizen)`
 
-- Citizen SOS/report submission with current foreground device location and server response tracking
-- Aegis Metropolis Emergency Crest branding and launcher icons
-- In-app backend address configuration with a connection check
-- Incident list and detail retrieval
-- Nearby hospital and bed-capacity listing
-- Responder sign-in, assignment retrieval, and dispatch status updates
-- Responder position is requested only when reporting a status milestone
-- Phone and SMS actions open the device dialer/message composer; the user confirms before any call or message
-- Responder tokens are stored with `flutter_secure_storage`
+## Included citizen features
 
-The app does not queue reports for offline delivery. It clearly reports failed submissions and offers direct call/SMS actions instead. Backend availability and authorization remain required for server-backed functionality.
-
-The responder flow is not production-ready against the current backend: its legacy call-sign login does not verify the supplied password, and the token role does not match the role required by protected assignment endpoints. Those backend authentication/authorization issues must be fixed before operational responder use.
-
-## Android build notes
-
-The `android/` directory is Flutter's Android host project and is required to build/install the Flutter app; it is not disposable Android Studio metadata. The debug manifest permits HTTP for local emulator testing. Release builds should use HTTPS and should not rely on that debug-only allowance.
+- Citizen-only email/password sign-in via `/api/auth/login` (non-citizen and 2FA accounts are rejected)
+- Sample citizen credentials card with one-tap **Fill Sample Data** and **Demo Sign In**
+- Emergency SOS & complaint filing with quick sample complaint presets (Medical SOS, Road Accident, Fire Alert)
+- Foreground GPS acquisition with optional sample Pune coordinates fallback for emulators
+- **My Complaints** list (`/api/incidents?mine=true`) and live dispatch status tracking
+- Direct 112 call and SMS fallback actions
+- Secure credential & URL storage via `flutter_secure_storage`

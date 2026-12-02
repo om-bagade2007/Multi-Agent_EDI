@@ -1,8 +1,34 @@
 import { Request, Response, NextFunction } from 'express';
+import { Redis } from 'ioredis';
 import { config } from '../config/index.js';
 
 interface RateLimitRecord {
   timestamps: number[];
+}
+
+let sharedRateLimitRedis: Redis | null = null;
+let sharedRateLimitRedisReady = false;
+
+function getRateLimitRedis(): Redis | null {
+  if (config.eventBus.type !== 'redis') return null;
+  if (!sharedRateLimitRedis) {
+    sharedRateLimitRedis = new Redis(config.eventBus.redisUrl, {
+      lazyConnect: true,
+      maxRetriesPerRequest: 1,
+      enableOfflineQueue: false,
+    });
+    sharedRateLimitRedis.on('ready', () => {
+      sharedRateLimitRedisReady = true;
+    });
+    sharedRateLimitRedis.on('end', () => {
+      sharedRateLimitRedisReady = false;
+    });
+    sharedRateLimitRedis.on('error', () => {
+      sharedRateLimitRedisReady = false;
+    });
+    sharedRateLimitRedis.connect().catch(() => undefined);
+  }
+  return sharedRateLimitRedisReady ? sharedRateLimitRedis : null;
 }
 
 export class SlidingWindowRateLimiter {
@@ -31,7 +57,7 @@ export class SlidingWindowRateLimiter {
   }
 
   public getMiddleware() {
-    return (req: Request, res: Response, next: NextFunction): void => {
+    return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
       // In testing, allow bypassing if header is present
       if (req.headers['x-bypass-rate-limit'] === 'test-runner-secret') {
         return next();
@@ -45,6 +71,55 @@ export class SlidingWindowRateLimiter {
 
       const key = `${this.name}:${clientIp}`;
       const now = Date.now();
+
+      const redis = getRateLimitRedis();
+      if (redis) {
+        try {
+          const redisKey = `${config.eventBus.channelPrefix || 'aegis'}:ratelimit:${key}`;
+          const windowStart = now - this.windowMs;
+          const member = `${now}-${Math.random().toString(36).slice(2, 8)}`;
+
+          const results = await redis
+            .multi()
+            .zremrangebyscore(redisKey, 0, windowStart)
+            .zcard(redisKey)
+            .zrange(redisKey, 0, 0, 'WITHSCORES')
+            .exec();
+
+          const count = Number(results?.[1]?.[1] ?? 0);
+          const oldestScore = results?.[2]?.[1] && Array.isArray(results[2][1]) && (results[2][1] as any[]).length >= 2
+            ? Number((results[2][1] as any[])[1])
+            : now;
+
+          const remaining = Math.max(0, this.maxRequests - count);
+          const resetTime = count > 0 ? Math.max(1, Math.ceil((oldestScore + this.windowMs - now) / 1000)) : 0;
+
+          res.setHeader('X-RateLimit-Limit', this.maxRequests);
+          res.setHeader('X-RateLimit-Remaining', remaining);
+          res.setHeader('X-RateLimit-Reset', resetTime);
+
+          if (count >= this.maxRequests) {
+            res.setHeader('Retry-After', resetTime);
+            res.status(429).json({
+              error: `Too Many Requests: Rate limit exceeded for ${this.name}. Please retry in ${resetTime} second(s).`,
+              code: 'RATE_LIMIT_EXCEEDED',
+              retryAfterSeconds: resetTime,
+              limit: this.maxRequests,
+              windowSeconds: Math.round(this.windowMs / 1000),
+            });
+            return;
+          }
+
+          await redis
+            .multi()
+            .zadd(redisKey, now, member)
+            .pexpire(redisKey, this.windowMs)
+            .exec();
+          return next();
+        } catch {
+          // Fall back to in-memory window if Redis call fails transiently
+        }
+      }
 
       let record = this.store.get(key);
       if (!record) {

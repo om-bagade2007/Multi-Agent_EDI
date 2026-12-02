@@ -1,0 +1,11 @@
+{
+  "installCommand": "cd .. && npm ci --workspace=shared --workspace=admin --include-workspace-root",
+  "buildCommand": "cd .. && npm run build --workspace=shared && npm run build --workspace=admin",
+  "outputDirectory": "dist",
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}

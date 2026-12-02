@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { io } from 'socket.io-client';
+import { buildApiUrl, WS_BASE_URL } from '../config.js';
 import {
   LifeBuoy,
   Home,
@@ -33,10 +34,10 @@ export const DisasterCoordinationHUD: React.FC = () => {
   const fetchDisasterTelemetry = () => {
     setLoading(true);
     Promise.all([
-      fetch('http://localhost:5000/api/disaster/teams').then((r) => r.json()).catch(() => ({ teams: [] })),
-      fetch('http://localhost:5000/api/disaster/shelters').then((r) => r.json()).catch(() => ({ shelters: [] })),
-      fetch('http://localhost:5000/api/disaster/evacuation-zones').then((r) => r.json()).catch(() => ({ zones: [] })),
-      fetch('http://localhost:5000/api/logs/agent-activity?limit=30').then((r) => r.json()).catch(() => ({ logs: [] })),
+      fetch(buildApiUrl('/api/disaster/teams')).then((r) => r.json()).catch(() => ({ teams: [] })),
+      fetch(buildApiUrl('/api/disaster/shelters')).then((r) => r.json()).catch(() => ({ shelters: [] })),
+      fetch(buildApiUrl('/api/disaster/evacuation-zones')).then((r) => r.json()).catch(() => ({ zones: [] })),
+      fetch(buildApiUrl('/api/logs/agent-activity?limit=30')).then((r) => r.json()).catch(() => ({ logs: [] })),
     ])
       .then(([teamsData, sheltersData, zonesData, logsData]) => {
         setTeams(teamsData.teams || []);
@@ -55,8 +56,8 @@ export const DisasterCoordinationHUD: React.FC = () => {
     fetchDisasterTelemetry();
 
     // Attach WebSocket for real-time conflict & disaster event updates
-    const socket = io('http://localhost:5000', {
-      transports: ['websocket', 'polling'],
+    const socket = io(WS_BASE_URL || undefined, {
+      transports: ['polling', 'websocket'],
       withCredentials: true,
     });
 
@@ -75,7 +76,7 @@ export const DisasterCoordinationHUD: React.FC = () => {
 
   const handleAllocateShelter = async (shelterId: string) => {
     try {
-      const res = await fetch(`http://localhost:5000/api/disaster/shelters/${shelterId}/allocate`, {
+      const res = await fetch(buildApiUrl(`/api/disaster/shelters/${shelterId}/allocate`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ evacueeCount: 50, incidentId: 'operator-manual-alloc' }),

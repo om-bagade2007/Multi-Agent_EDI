@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { io } from 'socket.io-client';
+import { buildApiUrl, WS_BASE_URL } from '../config.js';
 import {
   Shield,
   Flame,
@@ -21,9 +22,9 @@ export const TacticalDispatchHUD: React.FC = () => {
   const fetchTacticalData = () => {
     setLoading(true);
     Promise.all([
-      fetch('http://localhost:5000/api/dispatch/active-missions').then((r) => r.json()),
-      fetch('http://localhost:5000/api/police/stations').then((r) => r.json()),
-      fetch('http://localhost:5000/api/fire/stations').then((r) => r.json()),
+      fetch(buildApiUrl('/api/dispatch/active-missions')).then((r) => r.json()),
+      fetch(buildApiUrl('/api/police/stations')).then((r) => r.json()),
+      fetch(buildApiUrl('/api/fire/stations')).then((r) => r.json()),
     ])
       .then(([missionsData, policeData, fireData]) => {
         setMissions(missionsData.missions || []);
@@ -44,8 +45,8 @@ export const TacticalDispatchHUD: React.FC = () => {
     fetchTacticalData();
 
     // Connect to WebSocket for live allocation streaming
-    const socket = io('http://localhost:5000', {
-      transports: ['websocket', 'polling'],
+    const socket = io(WS_BASE_URL || undefined, {
+      transports: ['polling', 'websocket'],
       withCredentials: true,
     });
 

@@ -87,7 +87,7 @@ async function runPhase5Tests() {
   console.log(`  [PASS] Evacuation Zone created: "${collapseResult.evacuationZone.name}" (Radius: ${collapseResult.evacuationZone.radiusMeters}m, Risk: ${collapseResult.evacuationZone.riskLevel})`);
 
   // Verify Shelter Database Persistence
-  const allShelters = disasterService.getAllShelters();
+  const allShelters = await disasterService.getAllShelters();
   assert.ok(allShelters.length >= 3, 'Shelters present in database');
   const targetShelter = allShelters.find((s) => s.id === collapseResult.allocatedShelter?.shelter.id);
   assert.ok(targetShelter, 'Allocated shelter exists in database');
@@ -212,7 +212,7 @@ async function runPhase5Tests() {
   // ---------------------------------------------------------------------------
   console.log('\n--- 7. Testing Explainable Agent Activity Decision Logs ---');
 
-  const logs = disasterService.getAgentActivityLogs({ limit: 10 });
+  const logs = await disasterService.getAgentActivityLogs({ limit: 10 });
   assert.ok(logs.length > 0, 'Agent activity logs must be stored in database');
   
   const sampleLog = logs[0];

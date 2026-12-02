@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { io } from 'socket.io-client';
 import { Radio } from 'lucide-react';
+import { buildApiUrl, WS_BASE_URL } from '../config.js';
 
 interface IncidentItem {
   id: string;
@@ -26,7 +27,7 @@ export const LiveIncidentFeed: React.FC = () => {
 
   useEffect(() => {
     // 1. Fetch initial list from API
-    fetch('http://localhost:5000/api/incidents?limit=25')
+    fetch(buildApiUrl('/api/incidents?limit=25'))
       .then((res) => res.json())
       .then((data) => {
         if (data.incidents) {
@@ -36,8 +37,8 @@ export const LiveIncidentFeed: React.FC = () => {
       .catch((err) => console.error('Error fetching initial incidents:', err));
 
     // 2. Connect to Socket.IO
-    const socket = io('http://localhost:5000', {
-      transports: ['websocket', 'polling'],
+    const socket = io(WS_BASE_URL || undefined, {
+      transports: ['polling', 'websocket'],
       withCredentials: true,
     });
 

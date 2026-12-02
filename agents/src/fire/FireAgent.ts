@@ -31,17 +31,19 @@ export interface SelectedFireTruckMatch {
   routeWaypoints: RouteWaypoint[];
 }
 
+export interface FireAgentDelegates {
+  queryFireTrucks?: () => Promise<FireTruck[]> | FireTruck[];
+  assignFireTruck?: (truckId: string, incidentId: string) => Promise<boolean> | boolean;
+}
+
 export class FireAgent extends BaseAgent {
-  private dbQueryFireTrucks?: () => FireTruck[];
-  private dbAssignFireTruck?: (truckId: string, incidentId: string) => boolean;
+  private dbQueryFireTrucks?: () => Promise<FireTruck[]> | FireTruck[];
+  private dbAssignFireTruck?: (truckId: string, incidentId: string) => Promise<boolean> | boolean;
 
   constructor(
     publisher: AgentBusPublisher,
     subscriber: AgentBusSubscriber,
-    delegates?: {
-      queryFireTrucks?: () => FireTruck[];
-      assignFireTruck?: (truckId: string, incidentId: string) => boolean;
-    }
+    delegates?: FireAgentDelegates
   ) {
     super('FIRE', publisher, subscriber);
     if (delegates) {
@@ -50,20 +52,21 @@ export class FireAgent extends BaseAgent {
     }
   }
 
-  public setDatabaseDelegates(delegates: {
-    queryFireTrucks: () => FireTruck[];
-    assignFireTruck: (truckId: string, incidentId: string) => boolean;
-  }) {
+  public setDatabaseDelegates(delegates: Required<FireAgentDelegates>) {
     this.dbQueryFireTrucks = delegates.queryFireTrucks;
     this.dbAssignFireTruck = delegates.assignFireTruck;
   }
 
   protected registerEventSubscriptions(): void {
-    this.subscribeToBus(AgentEventType.RESOURCE_REQUEST, async (envelope: MessageEnvelope<ResourceRequestPayload>) => {
-      if (envelope.payload.targetAgent === 'FIRE') {
-        await this.handleResourceRequest(envelope);
-      }
-    });
+    this.subscribeToBus(
+      AgentEventType.RESOURCE_REQUEST,
+      async (envelope: MessageEnvelope<ResourceRequestPayload>) => {
+        if (envelope.payload.targetAgent === 'FIRE') {
+          await this.handleResourceRequest(envelope);
+        }
+      },
+      { consumerGroup: 'AGENT:FIRE' }
+    );
   }
 
   /**
@@ -233,7 +236,7 @@ export class FireAgent extends BaseAgent {
     console.log(`[Fire Agent] Analyzing fire apparatus dispatch for ${incidentType} at Incident ${incidentId} (Severity: ${severity})...`);
 
     // Retrieve active fire fleet via delegate or fallback
-    let allTrucks = this.dbQueryFireTrucks ? this.dbQueryFireTrucks() : [];
+    let allTrucks = this.dbQueryFireTrucks ? await this.dbQueryFireTrucks() : [];
 
     // Standalone fallback if database delegate not wired
     if (allTrucks.length === 0) {
@@ -298,14 +301,29 @@ export class FireAgent extends BaseAgent {
     }
 
     const requirements = this.determineApparatusRequirements(severity, incidentType);
-    const selectedMatches = this.selectNearestTrucks(
-      allTrucks,
-      location.latitude,
-      location.longitude,
-      requirements
-    );
+    let claimedMatches: SelectedFireTruckMatch[] = [];
+    if (this.dbAssignFireTruck) {
+      let remainingTrucks = [...allTrucks];
+      while (claimedMatches.length < requirements.count && remainingTrucks.length > 0) {
+        const candidates = this.selectNearestTrucks(remainingTrucks, location.latitude, location.longitude, {
+          ...requirements,
+          count: requirements.count - claimedMatches.length,
+        });
+        if (candidates.length === 0) break;
 
-    if (selectedMatches.length === 0) {
+        for (const m of candidates) {
+          remainingTrucks = remainingTrucks.filter((t) => t.id !== m.truck.id);
+          if (await this.dbAssignFireTruck(m.truck.id, incidentId)) {
+            claimedMatches.push(m);
+            if (claimedMatches.length >= requirements.count) break;
+          }
+        }
+      }
+    } else {
+      claimedMatches = this.selectNearestTrucks(allTrucks, location.latitude, location.longitude, requirements);
+    }
+
+    if (claimedMatches.length === 0) {
       console.warn(`[Fire Agent] NO FIRE APPARATUS AVAILABLE for Incident ${incidentId}!`);
       const unavailablePayload: ResourceUnavailablePayload = {
         incidentId,
@@ -328,20 +346,13 @@ export class FireAgent extends BaseAgent {
     }
 
     // Lead apparatus represents the primary command engine
-    const leadMatch = selectedMatches[0];
-    const totalWater = selectedMatches.reduce((acc, m) => acc + m.truck.waterCapacityLiters, 0);
-    const dispatchedCallSigns = selectedMatches
+    const leadMatch = claimedMatches[0];
+    const totalWater = claimedMatches.reduce((acc, m) => acc + m.truck.waterCapacityLiters, 0);
+    const dispatchedCallSigns = claimedMatches
       .map((m) => `${m.truck.callSign} (${m.truck.type}, ${m.truck.waterCapacityLiters}L)`)
       .join(', ');
 
-    // Mark trucks assigned in DB
-    for (const m of selectedMatches) {
-      if (this.dbAssignFireTruck) {
-        this.dbAssignFireTruck(m.truck.id, incidentId);
-      }
-    }
-
-    this.allocatedResourcesCount += selectedMatches.length;
+    this.allocatedResourcesCount += claimedMatches.length;
 
     const allocationPayload: ResourceAllocatedPayload = {
       incidentId,
@@ -382,7 +393,7 @@ export class FireAgent extends BaseAgent {
     );
 
     console.log(
-      `[Fire Agent] Dispatched ${selectedMatches.length} apparatus [${dispatchedCallSigns}] to Incident ${incidentId} (Lead ETA: ${leadMatch.etaMinutes} min)`
+      `[Fire Agent] Dispatched ${claimedMatches.length} apparatus [${dispatchedCallSigns}] to Incident ${incidentId} (Lead ETA: ${leadMatch.etaMinutes} min)`
     );
   }
 }

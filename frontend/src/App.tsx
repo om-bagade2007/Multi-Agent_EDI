@@ -10,6 +10,7 @@ import {
   LifeBuoy,
   MapPin,
 } from 'lucide-react';
+import { buildApiUrl } from './config.js';
 import { IncidentReportForm } from './components/IncidentReportForm.js';
 import { LiveIncidentFeed } from './components/LiveIncidentFeed.js';
 import { ReviewQueueModal } from './components/ReviewQueueModal.js';
@@ -25,7 +26,7 @@ export default function App() {
   const [pendingReviewCount, setPendingReviewCount] = useState(0);
 
   const fetchReviewCount = () => {
-    fetch('http://localhost:5000/api/incidents/review-queue')
+    fetch(buildApiUrl('/api/incidents/review-queue'))
       .then((res) => res.json())
       .then((data) => {
         setPendingReviewCount(data.count || 0);

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models.dart';
+import '../sample_data.dart';
 import '../services/api_client.dart';
 import '../services/location_service.dart';
 import 'incidents_screen.dart';
@@ -11,17 +12,23 @@ class SosScreen extends StatefulWidget {
     super.key,
     required this.api,
     required this.locationService,
+    required this.session,
+    this.onComplaintSubmitted,
   });
 
   final AegisApi api;
   final LocationService locationService;
+  final CitizenSession session;
+  final VoidCallback? onComplaintSubmitted;
 
   @override
   State<SosScreen> createState() => _SosScreenState();
 }
 
 class _SosScreenState extends State<SosScreen> {
+  final _titleController = TextEditingController();
   final _descriptionController = TextEditingController();
+  final _addressController = TextEditingController();
   final _nameController = TextEditingController();
   final _phoneController = TextEditingController();
   String _type = 'MEDICAL_EMERGENCY';
@@ -31,11 +38,42 @@ class _SosScreenState extends State<SosScreen> {
   bool _submitting = false;
 
   @override
+  void initState() {
+    super.initState();
+    _nameController.text = widget.session.user.fullName;
+    _phoneController.text = widget.session.user.phone;
+  }
+
+  @override
   void dispose() {
+    _titleController.dispose();
     _descriptionController.dispose();
+    _addressController.dispose();
     _nameController.dispose();
     _phoneController.dispose();
     super.dispose();
+  }
+
+  void _applySampleComplaint(SampleComplaintPreset preset) {
+    setState(() {
+      _type = preset.type;
+      _titleController.text = preset.title;
+      _descriptionController.text = preset.description;
+      _severity = preset.severity;
+      _addressController.text = preset.address;
+      _location = preset.location;
+    });
+    _showMessage('Loaded sample complaint: ${preset.label}');
+  }
+
+  void _useSamplePuneLocation() {
+    setState(() {
+      _location = samplePuneCenter;
+      if (_addressController.text.trim().isEmpty) {
+        _addressController.text = samplePuneAddress;
+      }
+    });
+    _showMessage('Applied sample Pune location ($samplePuneAddress).');
   }
 
   Future<void> _getLocation() async {
@@ -44,7 +82,7 @@ class _SosScreenState extends State<SosScreen> {
       final location = await widget.locationService.currentPosition();
       if (!mounted) return;
       setState(() => _location = location);
-      _showMessage('Current location acquired.');
+      _showMessage('Current GPS location acquired.');
     } catch (error) {
       if (mounted) _showMessage('$error');
     } finally {
@@ -58,8 +96,8 @@ class _SosScreenState extends State<SosScreen> {
       builder: (context) => AlertDialog(
         title: const Text('Send emergency SOS?'),
         content: const Text(
-          'This sends an emergency report to the Aegis response system. '
-          'Use this only for a real emergency.',
+          'This sends an emergency complaint to the Aegis response system. '
+          'Use this only for a real emergency or demo test.',
         ),
         actions: [
           TextButton(
@@ -74,13 +112,13 @@ class _SosScreenState extends State<SosScreen> {
         ],
       ),
     );
-    if (confirmed == true) await _submitIncident(isSos: true);
+    if (confirmed == true) await _submitComplaint(isSos: true);
   }
 
-  Future<void> _submitIncident({bool isSos = false}) async {
+  Future<void> _submitComplaint({bool isSos = false}) async {
     final description = _descriptionController.text.trim();
     if (!isSos && description.length < 5) {
-      _showMessage('Add at least five characters describing the emergency.');
+      _showMessage('Add at least five characters describing the complaint.');
       return;
     }
 
@@ -91,19 +129,26 @@ class _SosScreenState extends State<SosScreen> {
       if (!mounted) return;
       setState(() => _location = location);
 
-      final incident = await widget.api.submitIncident(
+      final incident = await widget.api.submitComplaint(
         type: _type,
+        title: _titleController.text.trim().isNotEmpty
+            ? _titleController.text.trim()
+            : (isSos ? 'Citizen Emergency SOS' : 'Citizen Complaint'),
         description: isSos && description.isEmpty
-            ? 'Emergency SOS requested from the Aegis mobile app.'
+            ? 'Emergency SOS complaint requested from the Aegis citizen app.'
             : description,
         severity: _severity,
         location: location,
+        address: _addressController.text,
         reporterName: _nameController.text,
         reporterPhone: _phoneController.text,
       );
       if (!mounted) return;
 
-      _showMessage('Report received: ${incident.trackingNumber}');
+      _titleController.clear();
+      _descriptionController.clear();
+      widget.onComplaintSubmitted?.call();
+      _showMessage('Complaint received: ${incident.trackingNumber}');
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) =>
@@ -112,7 +157,7 @@ class _SosScreenState extends State<SosScreen> {
       );
     } catch (error) {
       if (mounted) {
-        _showMessage('Report was not confirmed by the server: $error');
+        _showMessage('Complaint could not be sent: $error');
       }
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -168,10 +213,10 @@ class _SosScreenState extends State<SosScreen> {
           padding: const EdgeInsets.all(8),
           child: Image.asset('assets/aegis-crest.png', fit: BoxFit.contain),
         ),
-        title: const Text('AEGIS EMERGENCY'),
+        title: const Text('File Complaint'),
         actions: [
           IconButton(
-            tooltip: 'Call emergency services',
+            tooltip: 'Call 112',
             onPressed: _openDialer,
             icon: const Icon(Icons.call),
           ),
@@ -180,18 +225,18 @@ class _SosScreenState extends State<SosScreen> {
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          const Text(
-            'Citizen emergency support',
-            style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 8),
           Text(
-            'Submit a report to the response system or call 112 directly.',
+            'Hello, ${widget.session.user.fullName}',
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Submit an emergency SOS or civic complaint. Responders are dispatched automatically.',
             style: TextStyle(color: Colors.white.withValues(alpha: 0.72)),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 16),
           SizedBox(
-            height: 66,
+            height: 62,
             child: FilledButton.icon(
               onPressed: _submitting ? null : _confirmSos,
               style: FilledButton.styleFrom(
@@ -200,9 +245,9 @@ class _SosScreenState extends State<SosScreen> {
                   borderRadius: BorderRadius.circular(16),
                 ),
               ),
-              icon: const Icon(Icons.sos, size: 30),
+              icon: const Icon(Icons.sos, size: 28),
               label: Text(
-                _submitting ? 'SENDING REPORT...' : 'SEND EMERGENCY SOS',
+                _submitting ? 'SENDING...' : 'SEND EMERGENCY SOS',
                 style: const TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w800,
@@ -210,18 +255,58 @@ class _SosScreenState extends State<SosScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: _openDialer,
-            icon: const Icon(Icons.phone_in_talk),
-            label: const Text('Call 112'),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _openDialer,
+                  icon: const Icon(Icons.phone_in_talk),
+                  label: const Text('Call 112'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextButton.icon(
+                  onPressed: _prepareSmsFallback,
+                  icon: const Icon(Icons.sms_outlined),
+                  label: const Text('SMS fallback'),
+                ),
+              ),
+            ],
           ),
-          TextButton.icon(
-            onPressed: _prepareSmsFallback,
-            icon: const Icon(Icons.sms_outlined),
-            label: const Text('Prepare SMS fallback'),
+          const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Quick sample complaints',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: sampleComplaintPresets
+                        .map(
+                          (preset) => ActionChip(
+                            avatar: const Icon(Icons.auto_fix_high, size: 16),
+                            label: Text(preset.label),
+                            onPressed: _submitting
+                                ? null
+                                : () => _applySampleComplaint(preset),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                ],
+              ),
+            ),
           ),
-          const SizedBox(height: 22),
+          const SizedBox(height: 14),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -229,7 +314,7 @@ class _SosScreenState extends State<SosScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Incident details',
+                    'Complaint details',
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                   const SizedBox(height: 14),
@@ -270,7 +355,16 @@ class _SosScreenState extends State<SosScreen> {
                             if (value != null) setState(() => _type = value);
                           },
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _titleController,
+                    maxLength: 120,
+                    decoration: const InputDecoration(
+                      labelText: 'Complaint headline (optional)',
+                      hintText: 'Brief summary of your complaint',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   TextField(
                     controller: _descriptionController,
                     minLines: 2,
@@ -279,7 +373,7 @@ class _SosScreenState extends State<SosScreen> {
                     decoration: const InputDecoration(
                       labelText: 'What is happening?',
                       hintText:
-                          'Describe the emergency and any immediate risks',
+                          'Describe the complaint and any immediate risks',
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -295,63 +389,96 @@ class _SosScreenState extends State<SosScreen> {
                         : (value) => setState(() => _severity = value.round()),
                   ),
                   TextField(
+                    controller: _addressController,
+                    maxLength: 200,
+                    decoration: const InputDecoration(
+                      labelText: 'Landmark / Address (optional)',
+                      hintText: 'e.g. Shivajinagar, Pune',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
                     controller: _nameController,
                     textCapitalization: TextCapitalization.words,
-                    decoration: const InputDecoration(
-                      labelText: 'Your name (optional)',
-                    ),
+                    decoration: const InputDecoration(labelText: 'Your name'),
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: _phoneController,
                     keyboardType: TextInputType.phone,
                     decoration: const InputDecoration(
-                      labelText: 'Contact phone (optional)',
+                      labelText: 'Contact phone',
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: FilledButton.icon(
+                      onPressed: _submitting
+                          ? null
+                          : () => _submitComplaint(isSos: false),
+                      icon: const Icon(Icons.send),
+                      label: Text(
+                        _submitting
+                            ? 'Submitting complaint...'
+                            : 'Submit Complaint',
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           Card(
-            child: ListTile(
-              leading: Icon(
-                location == null ? Icons.location_searching : Icons.my_location,
-                color: location == null ? Colors.amber : Colors.greenAccent,
-              ),
-              title: Text(
-                location == null
-                    ? 'Location not acquired'
-                    : '${location.latitude.toStringAsFixed(5)}, '
-                          '${location.longitude.toStringAsFixed(5)}',
-              ),
-              subtitle: Text(
-                location == null
-                    ? 'The app requests foreground location before sending.'
-                    : 'GPS accuracy: ${location.accuracyMeters?.round() ?? 'unknown'} m',
-              ),
-              trailing: IconButton(
-                tooltip: 'Refresh location',
-                onPressed: _loadingLocation || _submitting
-                    ? null
-                    : _getLocation,
-                icon: _loadingLocation
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh),
-              ),
+            child: Column(
+              children: [
+                ListTile(
+                  leading: Icon(
+                    location == null
+                        ? Icons.location_searching
+                        : Icons.my_location,
+                    color: location == null ? Colors.amber : Colors.greenAccent,
+                  ),
+                  title: Text(
+                    location == null
+                        ? 'Location not acquired'
+                        : '${location.latitude.toStringAsFixed(5)}, '
+                              '${location.longitude.toStringAsFixed(5)}',
+                  ),
+                  subtitle: Text(
+                    location == null
+                        ? 'Tap refresh for GPS or use sample Pune location below.'
+                        : 'Accuracy: ${location.accuracyMeters?.round() ?? 'sample'} m',
+                  ),
+                  trailing: IconButton(
+                    tooltip: 'Acquire GPS location',
+                    onPressed: _loadingLocation || _submitting
+                        ? null
+                        : _getLocation,
+                    icon: _loadingLocation
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.refresh),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: _submitting ? null : _useSamplePuneLocation,
+                      icon: const Icon(Icons.place_outlined),
+                      label: const Text('Use sample Pune location'),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'SOS is sent only after the backend confirms receipt. If you cannot '
-            'connect, call 112 directly.',
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: Colors.white60),
           ),
         ],
       ),

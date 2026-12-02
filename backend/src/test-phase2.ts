@@ -28,8 +28,17 @@ async function runPhase2Tests() {
   console.log('       MULTI-AGENT EMERGENCY RESPONSE SYSTEM - PHASE 2 TEST    ');
   console.log('===============================================================');
 
-  // Initialize DB
+  // Initialize DB and clear stale test incidents so repeated runs remain deterministic
   await seedDatabase();
+  await db.run('DELETE FROM evacuation_zones');
+  await db.run('DELETE FROM allocations');
+  await db.run('DELETE FROM agent_logs');
+  await db.run("UPDATE ambulances SET assigned_incident_id = NULL, status = 'AVAILABLE'");
+  await db.run("UPDATE police_units SET assigned_incident_id = NULL, status = 'AVAILABLE'");
+  await db.run("UPDATE fire_trucks SET assigned_incident_id = NULL, status = 'AVAILABLE'");
+  await db.run("UPDATE disaster_teams SET assigned_incident_id = NULL, status = 'AVAILABLE'");
+  await db.run('UPDATE incidents SET duplicate_of_id = NULL');
+  await db.run('DELETE FROM incidents');
 
   // TEST 1: Genuine Incident Submission & Master Agent Scoring
   console.log('\n--- 1. Testing Genuine Incident Submission & AI Confidence Scoring ---');
@@ -71,10 +80,10 @@ async function runPhase2Tests() {
   assert(genuineReport.activatedAgents.includes('DISASTER'), 'Disaster Agent activated for Severity 4 Incident');
 
   // Verify DB Persistence
-  const dbRecord = db.queryOne('SELECT * FROM incidents WHERE id = ?', [genuineReport.id]);
+  const dbRecord = await db.queryOne('SELECT * FROM incidents WHERE id = ?', [genuineReport.id]);
   assert(Boolean(dbRecord), 'Incident successfully persisted in SQLite database');
 
-  const agentLog = db.queryOne('SELECT * FROM agent_logs WHERE incident_id = ?', [genuineReport.id]);
+  const agentLog = await db.queryOne('SELECT * FROM agent_logs WHERE incident_id = ?', [genuineReport.id]);
   assert(Boolean(agentLog), 'Master Coordinator decision audit logged in agent_logs table');
 
   // TEST 2: Duplicate Incident Detection & Proximity Merging (<300m)
@@ -127,7 +136,7 @@ async function runPhase2Tests() {
   assert(suspiciousReport.confidenceScore < 50, `Confidence score penalized below 50% (Actual: ${suspiciousReport.confidenceScore}%)`);
   assert(suspiciousReport.status === 'SUSPICIOUS', 'Low-confidence incident flagged as SUSPICIOUS');
 
-  const reviewQueue = incidentService.getReviewQueue();
+  const reviewQueue = await incidentService.getReviewQueue();
   const queuedItem = reviewQueue.find((i) => i.id === suspiciousReport.id);
   assert(Boolean(queuedItem), 'Suspicious report successfully routed to Dispatcher Manual Review Queue');
 
@@ -143,7 +152,7 @@ async function runPhase2Tests() {
   assert(reviewedIncident?.status === 'VERIFIED', 'Reviewed incident status transitioned to VERIFIED');
   assert(reviewedIncident?.confidenceScore === 100, 'Confidence score updated to 100% on manual operator approval');
 
-  const auditRecord = db.queryOne(
+  const auditRecord = await db.queryOne(
     "SELECT * FROM audit_logs WHERE resource_id = ? AND action = 'INCIDENT_MANUAL_REVIEW_APPROVE'",
     [suspiciousReport.id]
   );
@@ -151,7 +160,7 @@ async function runPhase2Tests() {
 
   // TEST 5: Verify Active Incidents Query
   console.log('\n--- 5. Testing Incident Listing & Query Filters ---');
-  const allIncidents = incidentService.getIncidents();
+  const allIncidents = await incidentService.getIncidents();
   assert(allIncidents.length >= 3, `Retrieved ${allIncidents.length} incidents from service query`);
 
   console.log('===============================================================');

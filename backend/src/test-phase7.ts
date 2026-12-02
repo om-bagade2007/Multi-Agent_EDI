@@ -52,7 +52,7 @@ async function runPhase7Tests() {
   // ---------------------------------------------------------------------------
   console.log('\n--- 2. Testing Citizen Live Tracking & Fleet Breakdown ---');
 
-  const trackedIncident = incidentService.getIncidentById(citizenSos.id);
+  const trackedIncident = await incidentService.getIncidentById(citizenSos.id);
   assert.ok(trackedIncident, 'Must retrieve incident by ID for mobile tracking');
   assert.ok(trackedIncident.allocations.length >= 1, 'Assigned units present in mobile tracking payload');
 
@@ -66,7 +66,7 @@ async function runPhase7Tests() {
   // ---------------------------------------------------------------------------
   console.log('\n--- 3. Testing Nearby Hospitals & Bed Telemetry for Mobile ---');
 
-  const hospitals = hospitalService.getAllHospitals();
+  const hospitals = await hospitalService.getAllHospitals();
   assert.ok(hospitals.length >= 3, 'Must retrieve hospitals for mobile user');
   const leadHospital = hospitals[0];
   assert.ok(leadHospital.availableBeds > 0, 'Hospital has available beds');
@@ -134,7 +134,7 @@ async function runPhase7Tests() {
   console.log('\n--- 6. Testing Responder Active Assignment & Waypoint Route ---');
 
   // Query assignment for the unit dispatched to citizen SOS (e.g. MEDIC-101)
-  const assignment = responderService.getResponderAssignment(ambSession.unitId);
+  const assignment = await responderService.getResponderAssignment(ambSession.unitId);
   if (assignment) {
     assert.strictEqual(assignment.incidentId, citizenSos.id, 'Assigned incident matches citizen SOS');
     assert.ok(assignment.sceneLocation.latitude > 0, 'Scene latitude present');
@@ -151,24 +151,24 @@ async function runPhase7Tests() {
   console.log('\n--- 7. Testing Assignment Milestone Transitions ---');
 
   // Retrieve an active allocation from DB
-  const sampleAllocation = db.queryOne("SELECT * FROM allocations WHERE status = 'DISPATCHED' LIMIT 1");
+  const sampleAllocation = await db.queryOne("SELECT * FROM allocations WHERE status = 'DISPATCHED' LIMIT 1");
   if (sampleAllocation) {
     // A. EN_ROUTE
     const enRouteOk = await responderService.updateAssignmentStatus(sampleAllocation.id, 'EN_ROUTE');
     assert.ok(enRouteOk, 'Status updated to EN_ROUTE');
-    const rowEnRoute = db.queryOne('SELECT status FROM allocations WHERE id = ?', [sampleAllocation.id]);
+    const rowEnRoute = await db.queryOne('SELECT status FROM allocations WHERE id = ?', [sampleAllocation.id]);
     assert.strictEqual(rowEnRoute.status, 'EN_ROUTE', 'Allocation status is EN_ROUTE');
 
     // B. ON_SCENE
     const onSceneOk = await responderService.updateAssignmentStatus(sampleAllocation.id, 'ON_SCENE');
     assert.ok(onSceneOk, 'Status updated to ON_SCENE');
-    const rowOnScene = db.queryOne('SELECT status FROM allocations WHERE id = ?', [sampleAllocation.id]);
+    const rowOnScene = await db.queryOne('SELECT status FROM allocations WHERE id = ?', [sampleAllocation.id]);
     assert.strictEqual(rowOnScene.status, 'ON_SCENE', 'Allocation status is ON_SCENE');
 
     // C. COMPLETED
     const completedOk = await responderService.updateAssignmentStatus(sampleAllocation.id, 'COMPLETED');
     assert.ok(completedOk, 'Status updated to COMPLETED');
-    const rowCompleted = db.queryOne('SELECT status FROM allocations WHERE id = ?', [sampleAllocation.id]);
+    const rowCompleted = await db.queryOne('SELECT status FROM allocations WHERE id = ?', [sampleAllocation.id]);
     assert.strictEqual(rowCompleted.status, 'COMPLETED', 'Allocation status is COMPLETED');
 
     console.log('  [PASS] Milestone progression verified: DISPATCHED -> EN_ROUTE -> ON_SCENE -> COMPLETED');
@@ -204,7 +204,7 @@ async function runPhase7Tests() {
   assert.strictEqual(receivedTelemetryPayload.speedKmh, 55, 'Broadcast speed matches device GPS');
 
   // Verify database update
-  const ambUpdated = db.queryOne('SELECT latitude, longitude FROM ambulances WHERE id = ?', [ambSession.unitId]);
+  const ambUpdated = await db.queryOne('SELECT latitude, longitude FROM ambulances WHERE id = ?', [ambSession.unitId]);
   assert.strictEqual(ambUpdated.latitude, 18.5412, 'Ambulance coordinate updated in database');
   console.log(`  [PASS] Live device GPS coordinates streamed (Lat: ${ambUpdated.latitude}, Lng: ${ambUpdated.longitude}, Speed: 55 km/h)`);
 

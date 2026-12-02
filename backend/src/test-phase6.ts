@@ -65,26 +65,26 @@ async function runPhase6Tests() {
   // ---------------------------------------------------------------------------
   console.log('\n--- 1. Testing Simulation State Aggregation & Infrastructure Layers ---');
 
-  const hospitals = hospitalService.getAllHospitals();
+  const hospitals = await hospitalService.getAllHospitals();
   assert.ok(hospitals.length >= 5, 'Must retrieve municipal hospitals');
   assert.ok(hospitals.every((h) => h.totalBeds > 0 && h.availableBeds >= 0), 'Hospitals must have populated bed telemetry');
   console.log(`  [PASS] Hospitals layer verified (${hospitals.length} hospitals, Total Beds: ${hospitals.reduce((acc, h) => acc + h.availableBeds, 0)} available)`);
 
-  const policeStations = dispatchService.getAllPoliceStations();
+  const policeStations = await dispatchService.getAllPoliceStations();
   assert.ok(policeStations.length >= 4, 'Must retrieve divisional police stations');
   assert.ok(policeStations.every((ps) => ps.totalUnits > 0), 'Police stations must have assigned patrol units');
   console.log(`  [PASS] Police stations layer verified (${policeStations.length} stations across divisions)`);
 
-  const fireStations = dispatchService.getAllFireStations();
+  const fireStations = await dispatchService.getAllFireStations();
   assert.ok(fireStations.length >= 4, 'Must retrieve fire stations');
   assert.ok(fireStations.every((fs) => fs.totalTrucks > 0), 'Fire stations must have assigned apparatus');
   console.log(`  [PASS] Fire stations layer verified (${fireStations.length} stations across zones)`);
 
-  const disasterTeams = disasterService.getAllDisasterTeams();
+  const disasterTeams = await disasterService.getAllDisasterTeams();
   assert.ok(disasterTeams.length >= 2, 'Must retrieve NDRF/SDRF disaster teams');
   console.log(`  [PASS] Disaster battalions layer verified (${disasterTeams.length} civil defense units)`);
 
-  const shelters = disasterService.getAllShelters();
+  const shelters = await disasterService.getAllShelters();
   assert.ok(shelters.length >= 3, 'Must retrieve emergency relief shelters');
   assert.ok(shelters.every((s) => s.capacity > 0 && s.availableCapacity >= 0), 'Shelters must report capacity metrics');
   console.log(`  [PASS] Emergency shelters layer verified (Capacity: ${shelters.reduce((acc, s) => acc + s.capacity, 0)} evacuees)`);
@@ -130,7 +130,7 @@ async function runPhase6Tests() {
   // ---------------------------------------------------------------------------
   console.log('\n--- 3. Testing Active CAD Mission & Dispatched Fleet Telemetry ---');
 
-  const activeMissions = dispatchService.getActiveMissions();
+  const activeMissions = await dispatchService.getActiveMissions();
   const currentMission = activeMissions.find((m) => m.incident.id === simIncident.id);
   assert.ok(currentMission, 'Active mission must be tracked for simulation incident');
 
@@ -196,7 +196,7 @@ async function runPhase6Tests() {
   // ---------------------------------------------------------------------------
   console.log('\n--- 6. Testing Realtime Allocation Timeline Stream ---');
 
-  const timelineLogs = disasterService.getAgentActivityLogs({ limit: 15 });
+  const timelineLogs = await disasterService.getAgentActivityLogs({ limit: 15 });
   assert.ok(timelineLogs.length > 0, 'Must record activity logs for allocation timeline');
   assert.ok(timelineLogs.every((l) => l.timestamp && l.summary), 'Timeline events have timestamps and summaries');
   console.log(`  [PASS] Allocation timeline active (${timelineLogs.length} events logged with millisecond timestamps)`);
@@ -207,14 +207,14 @@ async function runPhase6Tests() {
   console.log('\n--- 7. Testing Simulation Fleet Reset Engine ---');
 
   // Trigger reset
-  db.run("UPDATE ambulances SET status = 'AVAILABLE', assigned_incident_id = NULL");
-  db.run("UPDATE police_units SET status = 'AVAILABLE', assigned_incident_id = NULL");
-  db.run("UPDATE fire_trucks SET status = 'AVAILABLE', assigned_incident_id = NULL");
-  db.run("UPDATE disaster_teams SET status = 'AVAILABLE', assigned_incident_id = NULL");
+  await db.run("UPDATE ambulances SET status = 'AVAILABLE', assigned_incident_id = NULL");
+  await db.run("UPDATE police_units SET status = 'AVAILABLE', assigned_incident_id = NULL");
+  await db.run("UPDATE fire_trucks SET status = 'AVAILABLE', assigned_incident_id = NULL");
+  await db.run("UPDATE disaster_teams SET status = 'AVAILABLE', assigned_incident_id = NULL");
 
-  const ambAvailable = db.query("SELECT COUNT(*) as count FROM ambulances WHERE status = 'AVAILABLE'")[0].count;
-  const policeAvailable = db.query("SELECT COUNT(*) as count FROM police_units WHERE status = 'AVAILABLE'")[0].count;
-  const fireAvailable = db.query("SELECT COUNT(*) as count FROM fire_trucks WHERE status = 'AVAILABLE'")[0].count;
+  const ambAvailable = (await db.query("SELECT COUNT(*) as count FROM ambulances WHERE status = 'AVAILABLE'"))[0].count;
+  const policeAvailable = (await db.query("SELECT COUNT(*) as count FROM police_units WHERE status = 'AVAILABLE'"))[0].count;
+  const fireAvailable = (await db.query("SELECT COUNT(*) as count FROM fire_trucks WHERE status = 'AVAILABLE'"))[0].count;
 
   assert.ok(ambAvailable >= 6, 'All ambulances reset to AVAILABLE');
   assert.ok(policeAvailable >= 5, 'All police units reset to AVAILABLE');

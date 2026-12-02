@@ -36,14 +36,23 @@ export interface DisasterDeploymentResult {
   decisionReasons: string[];
 }
 
+export interface DisasterAgentDelegates {
+  queryTeams?: () => Promise<DisasterTeam[]> | DisasterTeam[];
+  assignTeam?: (teamId: string, incidentId: string) => Promise<boolean> | boolean;
+  queryShelters?: () => Promise<Shelter[]> | Shelter[];
+  allocateShelter?: (shelterId: string, incidentId: string, count: number) => Promise<boolean> | boolean;
+  createEvacuationZone?: (zone: EvacuationZone) => Promise<boolean> | boolean;
+  logDecision?: (log: AgentLog) => Promise<void> | void;
+}
+
 export class DisasterAgent extends BaseAgent {
   // Database access delegates injected by DisasterService
-  private dbQueryTeams?: () => DisasterTeam[];
-  private dbAssignTeam?: (teamId: string, incidentId: string) => boolean;
-  private dbQueryShelters?: () => Shelter[];
-  private dbAllocateShelter?: (shelterId: string, incidentId: string, count: number) => boolean;
-  private dbCreateEvacuationZone?: (zone: EvacuationZone) => boolean;
-  private dbLogDecision?: (log: AgentLog) => void;
+  private dbQueryTeams?: () => Promise<DisasterTeam[]> | DisasterTeam[];
+  private dbAssignTeam?: (teamId: string, incidentId: string) => Promise<boolean> | boolean;
+  private dbQueryShelters?: () => Promise<Shelter[]> | Shelter[];
+  private dbAllocateShelter?: (shelterId: string, incidentId: string, count: number) => Promise<boolean> | boolean;
+  private dbCreateEvacuationZone?: (zone: EvacuationZone) => Promise<boolean> | boolean;
+  private dbLogDecision?: (log: AgentLog) => Promise<void> | void;
   private mobilizedEscalations: Set<string> = new Set();
 
   // Fallback state when run in standalone cluster
@@ -137,14 +146,7 @@ export class DisasterAgent extends BaseAgent {
   constructor(
     publisher: AgentBusPublisher,
     subscriber: AgentBusSubscriber,
-    delegates?: {
-      queryTeams?: () => DisasterTeam[];
-      assignTeam?: (teamId: string, incidentId: string) => boolean;
-      queryShelters?: () => Shelter[];
-      allocateShelter?: (shelterId: string, incidentId: string, count: number) => boolean;
-      createEvacuationZone?: (zone: EvacuationZone) => boolean;
-      logDecision?: (log: AgentLog) => void;
-    }
+    delegates?: DisasterAgentDelegates
   ) {
     super('DISASTER', publisher, subscriber);
     if (delegates) {
@@ -158,12 +160,12 @@ export class DisasterAgent extends BaseAgent {
   }
 
   public setDatabaseDelegates(delegates: {
-    queryTeams: () => DisasterTeam[];
-    assignTeam: (teamId: string, incidentId: string) => boolean;
-    queryShelters: () => Shelter[];
-    allocateShelter: (shelterId: string, incidentId: string, count: number) => boolean;
-    createEvacuationZone: (zone: EvacuationZone) => boolean;
-    logDecision?: (log: AgentLog) => void;
+    queryTeams: () => Promise<DisasterTeam[]> | DisasterTeam[];
+    assignTeam: (teamId: string, incidentId: string) => Promise<boolean> | boolean;
+    queryShelters: () => Promise<Shelter[]> | Shelter[];
+    allocateShelter: (shelterId: string, incidentId: string, count: number) => Promise<boolean> | boolean;
+    createEvacuationZone: (zone: EvacuationZone) => Promise<boolean> | boolean;
+    logDecision?: (log: AgentLog) => Promise<void> | void;
   }): void {
     this.dbQueryTeams = delegates.queryTeams;
     this.dbAssignTeam = delegates.assignTeam;
@@ -174,17 +176,27 @@ export class DisasterAgent extends BaseAgent {
   }
 
   protected registerEventSubscriptions(): void {
+    const group = { consumerGroup: 'AGENT:DISASTER' };
+
     // 1. Listen for explicit RESOURCE_REQUEST directed to DISASTER
-    this.subscribeToBus(AgentEventType.RESOURCE_REQUEST, async (envelope: MessageEnvelope<ResourceRequestPayload>) => {
-      if (envelope.payload.targetAgent === 'DISASTER') {
-        await this.handleResourceRequest(envelope);
-      }
-    });
+    this.subscribeToBus(
+      AgentEventType.RESOURCE_REQUEST,
+      async (envelope: MessageEnvelope<ResourceRequestPayload>) => {
+        if (envelope.payload.targetAgent === 'DISASTER') {
+          await this.handleResourceRequest(envelope);
+        }
+      },
+      group
+    );
 
     // 2. Listen for ESCALATION alerts across the municipal network
-    this.subscribeToBus(AgentEventType.ESCALATION, async (envelope: MessageEnvelope<any>) => {
-      await this.handleEscalationAlert(envelope);
-    });
+    this.subscribeToBus(
+      AgentEventType.ESCALATION,
+      async (envelope: MessageEnvelope<any>) => {
+        await this.handleEscalationAlert(envelope);
+      },
+      group
+    );
   }
 
   /**
@@ -246,7 +258,7 @@ export class DisasterAgent extends BaseAgent {
     decisionReasons.push(...threshold.reasons);
 
     // 2. Retrieve disaster relief teams
-    const teams = this.dbQueryTeams ? this.dbQueryTeams() : this.fallbackTeams;
+    const teams = this.dbQueryTeams ? await this.dbQueryTeams() : this.fallbackTeams;
     const availableTeams = teams.filter((t) => t.status === 'AVAILABLE');
 
     if (availableTeams.length === 0) {
@@ -308,7 +320,7 @@ export class DisasterAgent extends BaseAgent {
 
       // Update DB status if delegate is bound
       if (this.dbAssignTeam) {
-        this.dbAssignTeam(selectedTeam.id, incidentId);
+        await this.dbAssignTeam(selectedTeam.id, incidentId);
       } else {
         selectedTeam.status = 'ASSIGNED';
       }
@@ -322,7 +334,7 @@ export class DisasterAgent extends BaseAgent {
 
     if (requiresEvacuation) {
       // Find nearest shelter with capacity
-      const shelters = this.dbQueryShelters ? this.dbQueryShelters() : this.fallbackShelters;
+      const shelters = this.dbQueryShelters ? await this.dbQueryShelters() : this.fallbackShelters;
       const eligibleShelters = shelters
         .filter((s) => s.isActive && s.availableCapacity >= estimatedEvacuees)
         .map((s) => {
@@ -340,7 +352,7 @@ export class DisasterAgent extends BaseAgent {
 
       if (chosenShelterEntry && chosenShelterEntry.shelter) {
         if (this.dbAllocateShelter) {
-          this.dbAllocateShelter(chosenShelterEntry.shelter.id, incidentId, estimatedEvacuees);
+          await this.dbAllocateShelter(chosenShelterEntry.shelter.id, incidentId, estimatedEvacuees);
         } else {
           chosenShelterEntry.shelter.currentOccupancy += estimatedEvacuees;
           chosenShelterEntry.shelter.availableCapacity = Math.max(0, chosenShelterEntry.shelter.capacity - chosenShelterEntry.shelter.currentOccupancy);
@@ -378,7 +390,7 @@ export class DisasterAgent extends BaseAgent {
       };
 
       if (this.dbCreateEvacuationZone) {
-        this.dbCreateEvacuationZone(evacuationZone);
+        await this.dbCreateEvacuationZone(evacuationZone);
       }
 
       decisionReasons.push(
@@ -454,7 +466,7 @@ export class DisasterAgent extends BaseAgent {
     };
 
     if (this.dbLogDecision) {
-      this.dbLogDecision(logEntry);
+      await this.dbLogDecision(logEntry);
     }
 
     return {

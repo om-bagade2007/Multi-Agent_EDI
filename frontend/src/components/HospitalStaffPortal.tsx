@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { buildApiUrl } from '../config.js';
 import {
   Hospital,
   Bed,
@@ -38,7 +39,7 @@ export const HospitalStaffPortal: React.FC = () => {
     setLoginError(null);
 
     try {
-      const res = await fetch('http://localhost:5000/api/auth/hospital-login', {
+      const res = await fetch(buildApiUrl('/api/auth/hospital-login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
@@ -75,7 +76,7 @@ export const HospitalStaffPortal: React.FC = () => {
     setUpdateSuccess(false);
 
     try {
-      const res = await fetch(`http://localhost:5000/api/hospitals/${hospital.id}/beds`, {
+      const res = await fetch(buildApiUrl(`/api/hospitals/${hospital.id}/beds`), {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',

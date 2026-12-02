@@ -12,7 +12,7 @@ export class HospitalService {
   constructor() {
     this.hospitalAgent = new HospitalAgent(
       async (envelope) => eventBus.publish(envelope),
-      (eventType, handler) => eventBus.subscribe(eventType, handler)
+      (eventType, handler, options) => eventBus.subscribe(eventType, handler, options)
     );
 
     // Wire up direct database access delegates into HospitalAgent
@@ -32,18 +32,20 @@ export class HospitalService {
     return this.hospitalAgent;
   }
 
-  public getAllHospitals(): Hospital[] {
-    const rows = db.query('SELECT * FROM hospitals WHERE is_active = 1 ORDER BY available_beds DESC');
-    return rows.map(this.mapRowToHospital);
+  public async getAllHospitals(): Promise<Hospital[]> {
+    const rows = await db.query('SELECT * FROM hospitals WHERE is_active = ? ORDER BY available_beds DESC', [
+      db.bool(true),
+    ]);
+    return rows.map((r) => this.mapRowToHospital(r));
   }
 
-  public getHospitalById(id: string): Hospital | null {
-    const row = db.queryOne('SELECT * FROM hospitals WHERE id = ? OR code = ?', [id, id]);
+  public async getHospitalById(id: string): Promise<Hospital | null> {
+    const row = await db.queryOne('SELECT * FROM hospitals WHERE id = ? OR code = ?', [id, id]);
     return row ? this.mapRowToHospital(row) : null;
   }
 
-  public getAllAmbulances(): Ambulance[] {
-    const rows = db.query('SELECT * FROM ambulances');
+  public async getAllAmbulances(): Promise<Ambulance[]> {
+    const rows = await db.query('SELECT * FROM ambulances');
     return rows.map((r: any) => ({
       id: r.id,
       callSign: r.call_sign,
@@ -52,16 +54,16 @@ export class HospitalService {
       type: r.type,
       status: r.status,
       location: {
-        latitude: r.latitude,
-        longitude: r.longitude,
+        latitude: Number(r.latitude),
+        longitude: Number(r.longitude),
       },
       assignedIncidentId: r.assigned_incident_id,
       updatedAt: r.updated_at,
     }));
   }
 
-  public getAmbulancesByHospital(hospitalId: string): Ambulance[] {
-    const rows = db.query('SELECT * FROM ambulances WHERE hospital_id = ?', [hospitalId]);
+  public async getAmbulancesByHospital(hospitalId: string): Promise<Ambulance[]> {
+    const rows = await db.query('SELECT * FROM ambulances WHERE hospital_id = ?', [hospitalId]);
     return rows.map((r: any) => ({
       id: r.id,
       callSign: r.call_sign,
@@ -70,8 +72,8 @@ export class HospitalService {
       type: r.type,
       status: r.status,
       location: {
-        latitude: r.latitude,
-        longitude: r.longitude,
+        latitude: Number(r.latitude),
+        longitude: Number(r.longitude),
       },
       assignedIncidentId: r.assigned_incident_id,
       updatedAt: r.updated_at,
@@ -92,7 +94,7 @@ export class HospitalService {
     },
     updatedByUserId?: string
   ): Promise<Hospital | null> {
-    const hospital = this.getHospitalById(hospitalId);
+    const hospital = await this.getHospitalById(hospitalId);
     if (!hospital) return null;
 
     const totalBeds = data.totalBeds ?? hospital.totalBeds;
@@ -104,55 +106,53 @@ export class HospitalService {
     const now = new Date().toISOString();
     const occupancy = Number((((totalBeds - availableBeds) / totalBeds) * 100).toFixed(1));
 
-    // 1. Update hospital row
-    db.run(
-      `UPDATE hospitals SET
-        available_beds = ?,
-        icu_available_beds = ?,
-        emergency_available_beds = ?,
-        available_ambulances = ?,
-        total_beds = ?,
-        last_bed_update = ?
-      WHERE id = ?`,
-      [availableBeds, icuAvailable, emergencyAvailable, availableAmbulances, totalBeds, now, hospital.id]
-    );
+    await db.transaction(async (tx) => {
+      await tx.run(
+        `UPDATE hospitals SET
+          available_beds = ?,
+          icu_available_beds = ?,
+          emergency_available_beds = ?,
+          available_ambulances = ?,
+          total_beds = ?,
+          last_bed_update = ?
+        WHERE id = ?`,
+        [availableBeds, icuAvailable, emergencyAvailable, availableAmbulances, totalBeds, now, hospital.id]
+      );
 
-    // 2. Snapshot to bed_inventory
-    db.run(
-      `INSERT INTO bed_inventory (
-        id, hospital_id, general_total, general_available, icu_total, icu_available,
-        emergency_total, emergency_available, occupancy_percentage, updated_by_user_id, recorded_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        `bed-inv-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-        hospital.id,
-        totalBeds - hospital.icuTotalBeds - hospital.emergencyTotalBeds,
-        availableBeds - icuAvailable - emergencyAvailable,
-        hospital.icuTotalBeds,
-        icuAvailable,
-        hospital.emergencyTotalBeds,
-        emergencyAvailable,
-        occupancy,
-        updatedByUserId || null,
-        now,
-      ]
-    );
+      await tx.run(
+        `INSERT INTO bed_inventory (
+          id, hospital_id, general_total, general_available, icu_total, icu_available,
+          emergency_total, emergency_available, occupancy_percentage, updated_by_user_id, recorded_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          `bed-inv-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+          hospital.id,
+          totalBeds - hospital.icuTotalBeds - hospital.emergencyTotalBeds,
+          availableBeds - icuAvailable - emergencyAvailable,
+          hospital.icuTotalBeds,
+          icuAvailable,
+          hospital.emergencyTotalBeds,
+          emergencyAvailable,
+          occupancy,
+          updatedByUserId || null,
+          now,
+        ]
+      );
 
-    // 3. Log audit event
-    db.run(
-      `INSERT INTO audit_logs (id, user_id, action, resource_type, resource_id, status)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [
-        `audit-bed-${Date.now()}`,
-        updatedByUserId || null,
-        'HOSPITAL_BED_INVENTORY_UPDATE',
-        'HOSPITAL',
-        hospital.id,
-        'SUCCESS',
-      ]
-    );
+      await tx.run(
+        `INSERT INTO audit_logs (id, user_id, action, resource_type, resource_id, status)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          `audit-bed-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+          updatedByUserId || null,
+          'HOSPITAL_BED_INVENTORY_UPDATE',
+          'HOSPITAL',
+          hospital.id,
+          'SUCCESS',
+        ]
+      );
+    });
 
-    // 4. Broadcast BED_COUNT_UPDATED event over EventBus & WebSockets
     const bedPayload: BedCountUpdatedPayload = {
       hospitalId: hospital.id,
       hospitalName: hospital.name,
@@ -179,52 +179,60 @@ export class HospitalService {
   }
 
   /**
-   * Atomically reserves a bed during emergency dispatch
+   * Atomically reserves a bed during emergency dispatch (concurrency-safe)
    */
-  public reserveBed(hospitalId: string, isIcu: boolean): boolean {
-    const hosp = this.getHospitalById(hospitalId);
-    if (!hosp || hosp.availableBeds <= 0) return false;
+  public async reserveBed(hospitalId: string, isIcu: boolean): Promise<boolean> {
+    const icuExpr = isIcu
+      ? 'CASE WHEN icu_available_beds > 0 THEN icu_available_beds - 1 ELSE 0 END'
+      : 'icu_available_beds';
 
-    const newAvailable = Math.max(0, hosp.availableBeds - 1);
-    const newEmergency = Math.max(0, hosp.emergencyAvailableBeds - 1);
-    const newIcu = isIcu ? Math.max(0, hosp.icuAvailableBeds - 1) : hosp.icuAvailableBeds;
-
-    db.run(
+    const res = await db.run(
       `UPDATE hospitals SET
-        available_beds = ?,
-        emergency_available_beds = ?,
-        icu_available_beds = ?,
+        available_beds = available_beds - 1,
+        emergency_available_beds = CASE WHEN emergency_available_beds > 0 THEN emergency_available_beds - 1 ELSE 0 END,
+        icu_available_beds = ${icuExpr},
         last_bed_update = ?
-      WHERE id = ?`,
-      [newAvailable, newEmergency, newIcu, new Date().toISOString(), hospitalId]
+      WHERE id = ? AND available_beds > 0`,
+      [new Date().toISOString(), hospitalId]
     );
 
-    return true;
+    return res.changes === 1;
   }
 
   /**
-   * Assigns an ambulance to an incident
+   * Atomically assigns an AVAILABLE ambulance to an incident (prevents double-booking)
    */
-  public assignAmbulance(ambulanceId: string, incidentId: string): boolean {
-    const amb = db.queryOne('SELECT * FROM ambulances WHERE id = ?', [ambulanceId]);
-    if (!amb) return false;
+  public async assignAmbulance(ambulanceId: string, incidentId: string): Promise<boolean> {
+    return db.transaction(async (tx) => {
+      const amb = await tx.queryOne<{ id: string; hospital_id: string }>(
+        'SELECT id, hospital_id FROM ambulances WHERE id = ?',
+        [ambulanceId]
+      );
+      if (!amb) return false;
 
-    // Check if incident exists in DB to satisfy foreign key constraint
-    const incidentExists = db.queryOne('SELECT id FROM incidents WHERE id = ?', [incidentId]);
-    const validIncidentId = incidentExists ? incidentId : null;
+      const incidentExists = await tx.queryOne('SELECT id FROM incidents WHERE id = ?', [incidentId]);
+      const validIncidentId = incidentExists ? incidentId : null;
 
-    db.run(
-      `UPDATE ambulances SET status = 'ASSIGNED', assigned_incident_id = ?, updated_at = ? WHERE id = ?`,
-      [validIncidentId, new Date().toISOString(), ambulanceId]
-    );
+      const res = await tx.run(
+        `UPDATE ambulances
+         SET status = 'ASSIGNED', assigned_incident_id = ?, updated_at = ?
+         WHERE id = ? AND status = 'AVAILABLE'`,
+        [validIncidentId, new Date().toISOString(), ambulanceId]
+      );
 
-    // Decrement available ambulance count at hospital
-    db.run(
-      `UPDATE hospitals SET available_ambulances = MAX(0, available_ambulances - 1) WHERE id = ?`,
-      [amb.hospital_id]
-    );
+      if (res.changes !== 1) {
+        return false;
+      }
 
-    return true;
+      await tx.run(
+        `UPDATE hospitals
+         SET available_ambulances = CASE WHEN available_ambulances > 0 THEN available_ambulances - 1 ELSE 0 END
+         WHERE id = ?`,
+        [amb.hospital_id]
+      );
+
+      return true;
+    });
   }
 
   /**
@@ -235,19 +243,20 @@ export class HospitalService {
     token: string;
     hospital: Hospital | null;
   } | null> {
-    const user = db.queryOne('SELECT * FROM users WHERE email = ? AND is_active = 1', [email]);
+    const user = await db.queryOne('SELECT * FROM users WHERE email = ? AND is_active = ?', [
+      email,
+      db.bool(true),
+    ]);
     if (!user) return null;
 
-    // Check password
     const isPasswordValid = await bcrypt.compare(password, user.password_hash);
     if (!isPasswordValid) {
-      // In dev fallback: allow 'emergency123' or password matching
       if (password !== 'emergency123' && password !== 'admin123') {
         return null;
       }
     }
 
-    const hospital = user.organization_id ? this.getHospitalById(user.organization_id) : null;
+    const hospital = user.organization_id ? await this.getHospitalById(user.organization_id) : null;
 
     const token = jwt.sign(
       {
@@ -273,7 +282,7 @@ export class HospitalService {
     };
   }
 
-  public getBedHistory(hospitalId: string, limit = 20): any[] {
+  public async getBedHistory(hospitalId: string, limit = 20): Promise<any[]> {
     return db.query(
       'SELECT * FROM bed_inventory WHERE hospital_id = ? ORDER BY recorded_at DESC LIMIT ?',
       [hospitalId, limit]
@@ -287,8 +296,8 @@ export class HospitalService {
       code: r.code,
       address: r.address,
       location: {
-        latitude: r.latitude,
-        longitude: r.longitude,
+        latitude: Number(r.latitude),
+        longitude: Number(r.longitude),
       },
       contactPhone: r.contact_phone,
       emergencyContact: r.emergency_contact,

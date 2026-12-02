@@ -68,36 +68,10 @@ export interface BroadcastAlertRecord {
 }
 
 export class AdminService {
-  constructor() {
-    this.ensureBroadcastTable();
-  }
-
-  private ensureBroadcastTable(): void {
-    try {
-      db.run(`
-        CREATE TABLE IF NOT EXISTS broadcast_alerts (
-          id TEXT PRIMARY KEY,
-          title TEXT NOT NULL,
-          message TEXT NOT NULL,
-          severity TEXT NOT NULL DEFAULT 'WARNING',
-          target_area TEXT,
-          latitude REAL,
-          longitude REAL,
-          radius_meters REAL,
-          sent_by TEXT,
-          recipient_count INTEGER DEFAULT 0,
-          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        )
-      `);
-    } catch {
-      // Ignore if table exists
-    }
-  }
-
   // ---------------------------------------------------------------------------
   // 1. Audit Logging
   // ---------------------------------------------------------------------------
-  public logAudit(entry: {
+  public async logAudit(entry: {
     userId?: string;
     userEmail?: string;
     userRole?: UserRole;
@@ -109,12 +83,12 @@ export class AdminService {
     previousState?: Record<string, unknown>;
     newState?: Record<string, unknown>;
     status?: 'SUCCESS' | 'FAILURE' | 'WARNING';
-  }): AuditLog {
+  }): Promise<AuditLog> {
     const id = `audit-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
     const now = new Date().toISOString();
     const status = entry.status || 'SUCCESS';
 
-    db.run(
+    await db.run(
       `INSERT INTO audit_logs (
         id, user_id, user_email, user_role, action, resource_type,
         resource_id, ip_address, user_agent, previous_state, new_state,
@@ -137,7 +111,7 @@ export class AdminService {
       ]
     );
 
-    const log: AuditLog = {
+    return {
       id,
       userId: entry.userId,
       userEmail: entry.userEmail || 'system@aegis.gov',
@@ -152,25 +126,25 @@ export class AdminService {
       status,
       timestamp: now,
     };
-
-    return log;
   }
 
-  public getAuditLogs(options?: {
+  public async getAuditLogs(options?: {
     search?: string;
     action?: string;
     userRole?: string;
     status?: string;
     limit?: number;
     offset?: number;
-  }): { logs: AuditLog[]; total: number } {
+  }): Promise<{ logs: AuditLog[]; total: number }> {
     const limit = options?.limit ?? 50;
     const offset = options?.offset ?? 0;
     const params: any[] = [];
     const whereClauses: string[] = [];
 
     if (options?.search) {
-      whereClauses.push('(action LIKE ? OR user_email LIKE ? OR resource_type LIKE ? OR resource_id LIKE ?)');
+      whereClauses.push(
+        "(LOWER(action) LIKE LOWER(?) OR LOWER(COALESCE(user_email, '')) LIKE LOWER(?) OR LOWER(resource_type) LIKE LOWER(?) OR LOWER(COALESCE(resource_id, '')) LIKE LOWER(?))"
+      );
       const s = `%${options.search}%`;
       params.push(s, s, s, s);
     }
@@ -188,10 +162,10 @@ export class AdminService {
     }
 
     const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
-    const countRow = db.queryOne(`SELECT COUNT(*) as count FROM audit_logs ${whereSql}`, params);
+    const countRow = await db.queryOne(`SELECT COUNT(*) as count FROM audit_logs ${whereSql}`, params);
     const total = countRow ? Number(countRow.count) : 0;
 
-    const rows = db.query(
+    const rows = await db.query(
       `SELECT * FROM audit_logs ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
       [...params, limit, offset]
     );
@@ -206,8 +180,8 @@ export class AdminService {
       resourceId: r.resource_id,
       ipAddress: r.ip_address,
       userAgent: r.user_agent,
-      previousState: r.previous_state ? JSON.parse(r.previous_state) : undefined,
-      newState: r.new_state ? JSON.parse(r.new_state) : undefined,
+      previousState: db.parseJson(r.previous_state, undefined),
+      newState: db.parseJson(r.new_state, undefined),
       status: r.status,
       timestamp: r.created_at,
     }));
@@ -215,8 +189,8 @@ export class AdminService {
     return { logs, total };
   }
 
-  public exportAuditLogsCSV(): string {
-    const rows = db.query('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 500');
+  public async exportAuditLogsCSV(): Promise<string> {
+    const rows = await db.query('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 500');
     const headers = ['ID', 'Timestamp', 'User Email', 'Role', 'Action', 'Resource Type', 'Resource ID', 'Status'];
     const lines = [headers.join(',')];
 
@@ -240,15 +214,16 @@ export class AdminService {
   // ---------------------------------------------------------------------------
   // 2. Command Center Metrics & Analytics
   // ---------------------------------------------------------------------------
-  public getCommandCenterMetrics(): CommandCenterMetrics {
-    const incidents: Incident[] = incidentService.getIncidents();
-    const hospitals = hospitalService.getAllHospitals();
-    const ambulances = hospitalService.getAllAmbulances();
-    const policeUnits = dispatchService.getAllPoliceUnits();
-    const fireTrucks = dispatchService.getAllFireTrucks();
-    const disasterTeams = disasterService.getAllDisasterTeams();
+  public async getCommandCenterMetrics(): Promise<CommandCenterMetrics> {
+    const [incidents, hospitals, ambulances, policeUnits, fireTrucks, disasterTeams] = await Promise.all([
+      incidentService.getIncidents(),
+      hospitalService.getAllHospitals(),
+      hospitalService.getAllAmbulances(),
+      dispatchService.getAllPoliceUnits(),
+      dispatchService.getAllFireTrucks(),
+      disasterService.getAllDisasterTeams(),
+    ]);
 
-    // Incident summary
     const incidentSummary = {
       total: incidents.length,
       active: incidents.filter((i: Incident) => !['RESOLVED', 'REJECTED', 'DUPLICATE'].includes(i.status)).length,
@@ -262,19 +237,16 @@ export class AdminService {
       rejected: incidents.filter((i: Incident) => i.status === 'REJECTED').length,
     };
 
-    // Severity breakdown
     const severityBreakdown: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
     for (const inc of incidents) {
       severityBreakdown[inc.severity] = (severityBreakdown[inc.severity] || 0) + 1;
     }
 
-    // Type breakdown
     const typeBreakdown: Record<string, number> = {};
     for (const inc of incidents) {
       typeBreakdown[inc.type] = (typeBreakdown[inc.type] || 0) + 1;
     }
 
-    // Zone breakdown based on landmarks or coordinates
     const zoneBreakdown: Record<string, number> = {
       'Aegis Central': 0,
       'Aegis North': 0,
@@ -292,37 +264,21 @@ export class AdminService {
       else zoneBreakdown['Aegis Central']++;
     }
 
-    // KPIs
     const falseReports = incidents.filter((i: Incident) => ['SUSPICIOUS', 'REJECTED', 'DUPLICATE'].includes(i.status)).length;
     const falseReportRatePercent = incidents.length > 0 ? Number(((falseReports / incidents.length) * 100).toFixed(1)) : 0;
 
-    // Hospital bed calculations
     const totalBeds = hospitals.reduce((sum, h) => sum + h.totalBeds, 0);
     const availableBeds = hospitals.reduce((sum, h) => sum + h.availableBeds, 0);
     const icuAvailable = hospitals.reduce((sum, h) => sum + h.icuAvailableBeds, 0);
     const emergencyAvailable = hospitals.reduce((sum, h) => sum + h.emergencyAvailableBeds, 0);
     const cityOccupancyRate = totalBeds > 0 ? Number((((totalBeds - availableBeds) / totalBeds) * 100).toFixed(1)) : 0;
 
-    // Fleet utilization
     const ambAssigned = ambulances.filter((a) => a.status !== 'AVAILABLE').length;
     const polAssigned = policeUnits.filter((p) => p.status !== 'AVAILABLE').length;
     const fireAssigned = fireTrucks.filter((f) => f.status !== 'AVAILABLE').length;
     const disDeployed = disasterTeams.filter((d) => d.status !== 'AVAILABLE').length;
 
-    // Agent live statuses
-    const masterAgent = incidentService.getMasterAgent();
-    const hospitalAgent = hospitalService.getHospitalAgent();
-    const policeAgent = dispatchService.getPoliceAgent();
-    const fireAgent = dispatchService.getFireAgent();
-    const disasterAgent = disasterService.getDisasterAgent();
-
-    const agentStatuses: Record<AgentRole, { isRunning: boolean; isPaused: boolean; uptimeSeconds: number; activeIncidents: number }> = {
-      MASTER: masterAgent.getStatus(),
-      HOSPITAL: hospitalAgent.getStatus(),
-      POLICE: policeAgent.getStatus(),
-      FIRE: fireAgent.getStatus(),
-      DISASTER: disasterAgent.getStatus(),
-    };
+    const agentStatuses = this.getAgentStatuses();
 
     return {
       incidentSummary,
@@ -375,7 +331,11 @@ export class AdminService {
   // ---------------------------------------------------------------------------
   // 3. Master Agent Controls: Pause/Resume, Overrides, Escalations, Duplicate Merging
   // ---------------------------------------------------------------------------
-  public setAgentPauseState(role: AgentRole, pause: boolean, operator = 'admin@aegis.gov'): { role: AgentRole; isPaused: boolean } {
+  public async setAgentPauseState(
+    role: AgentRole,
+    pause: boolean,
+    operator = 'admin@aegis.gov'
+  ): Promise<{ role: AgentRole; isPaused: boolean }> {
     let agent: any = null;
     switch (role) {
       case 'MASTER':
@@ -403,7 +363,7 @@ export class AdminService {
       agent.resume();
     }
 
-    this.logAudit({
+    await this.logAudit({
       userEmail: operator,
       action: pause ? 'AGENT_PAUSE' : 'AGENT_RESUME',
       resourceType: 'AGENT',
@@ -425,14 +385,17 @@ export class AdminService {
     };
   }
 
-  public forceEscalateToDisaster(incidentId: string, notes?: string, operator = 'admin@aegis.gov'): Incident | null {
-    const res = incidentService.getIncidentById(incidentId);
+  public async forceEscalateToDisaster(
+    incidentId: string,
+    notes?: string,
+    operator = 'admin@aegis.gov'
+  ): Promise<Incident | null> {
+    const res = await incidentService.getIncidentById(incidentId);
     const inc = res?.incident;
     if (!inc) return null;
 
     const previousState = { severity: inc.severity, status: inc.status, activatedAgents: inc.activatedAgents };
 
-    // Set severity to 5 and ensure DISASTER agent is activated
     inc.severity = 5;
     if (!inc.activatedAgents.includes('DISASTER')) {
       inc.activatedAgents.push('DISASTER');
@@ -440,13 +403,12 @@ export class AdminService {
     inc.status = 'IN_PROGRESS';
     inc.updatedAt = new Date().toISOString();
 
-    db.run(
+    await db.run(
       `UPDATE incidents SET severity = 5, status = 'IN_PROGRESS', activated_agents = ?, updated_at = ? WHERE id = ?`,
       [JSON.stringify(inc.activatedAgents), inc.updatedAt, inc.id]
     );
 
-    // Emit ESCALATION event to Disaster Agent on the EventBus
-    eventBus.publish({
+    await eventBus.publish({
       messageId: `msg-force-escalate-${Date.now()}`,
       correlationId: inc.id,
       timestamp: new Date().toISOString(),
@@ -464,8 +426,7 @@ export class AdminService {
       },
     });
 
-    // Record decision log
-    db.run(
+    await db.run(
       `INSERT INTO agent_logs (
         id, incident_id, agent_role, event_type, severity_level, summary, decision_reason, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -481,7 +442,7 @@ export class AdminService {
       ]
     );
 
-    this.logAudit({
+    await this.logAudit({
       userEmail: operator,
       action: 'INCIDENT_FORCE_ESCALATE',
       resourceType: 'INCIDENT',
@@ -494,7 +455,7 @@ export class AdminService {
     return inc;
   }
 
-  public overrideAllocation(
+  public async overrideAllocation(
     allocationId: string,
     action: 'CANCEL' | 'REASSIGN' | 'UPDATE_STATUS',
     data: {
@@ -503,8 +464,8 @@ export class AdminService {
       notes?: string;
     },
     operator = 'admin@aegis.gov'
-  ): Allocation | null {
-    const row = db.queryOne('SELECT * FROM allocations WHERE id = ?', [allocationId]);
+  ): Promise<Allocation | null> {
+    const row = await db.queryOne('SELECT * FROM allocations WHERE id = ?', [allocationId]);
     if (!row) return null;
 
     const previousState = {
@@ -521,46 +482,86 @@ export class AdminService {
     if (action === 'CANCEL') {
       newStatus = 'CANCELLED';
       notes = notes ? `${notes} [ADMIN OVERRIDE: CANCELLED]` : '[ADMIN OVERRIDE: CANCELLED]';
-
-      // Release previous resource to AVAILABLE
-      if (row.resource_kind === 'AMBULANCE') {
-        db.run("UPDATE ambulances SET status = 'AVAILABLE', assigned_incident_id = NULL WHERE id = ? OR call_sign = ?", [row.resource_id, row.resource_id]);
-      } else if (row.resource_kind === 'POLICE_UNIT') {
-        db.run("UPDATE police_units SET status = 'AVAILABLE', assigned_incident_id = NULL WHERE id = ? OR call_sign = ?", [row.resource_id, row.resource_id]);
-      } else if (row.resource_kind === 'FIRE_TRUCK') {
-        db.run("UPDATE fire_trucks SET status = 'AVAILABLE', assigned_incident_id = NULL WHERE id = ? OR call_sign = ?", [row.resource_id, row.resource_id]);
-      } else if (row.resource_kind === 'DISASTER_TEAM') {
-        db.run("UPDATE disaster_teams SET status = 'AVAILABLE', assigned_incident_id = NULL WHERE id = ? OR team_code = ?", [row.resource_id, row.resource_id]);
-      }
     } else if (action === 'REASSIGN') {
       if (!data.newResourceId) throw new Error('newResourceId is required for REASSIGN');
       newResourceId = data.newResourceId;
-      notes = notes ? `${notes} [ADMIN OVERRIDE: Reassigned from ${row.resource_id} to ${newResourceId}]` : `[ADMIN OVERRIDE: Reassigned to ${newResourceId}]`;
-
-      // Free old resource
-      if (row.resource_kind === 'AMBULANCE') {
-        db.run("UPDATE ambulances SET status = 'AVAILABLE', assigned_incident_id = NULL WHERE id = ? OR call_sign = ?", [row.resource_id, row.resource_id]);
-        db.run("UPDATE ambulances SET status = 'ASSIGNED', assigned_incident_id = ? WHERE id = ? OR call_sign = ?", [row.incident_id, newResourceId, newResourceId]);
-      } else if (row.resource_kind === 'POLICE_UNIT') {
-        db.run("UPDATE police_units SET status = 'AVAILABLE', assigned_incident_id = NULL WHERE id = ? OR call_sign = ?", [row.resource_id, row.resource_id]);
-        db.run("UPDATE police_units SET status = 'ASSIGNED', assigned_incident_id = ? WHERE id = ? OR call_sign = ?", [row.incident_id, newResourceId, newResourceId]);
-      } else if (row.resource_kind === 'FIRE_TRUCK') {
-        db.run("UPDATE fire_trucks SET status = 'AVAILABLE', assigned_incident_id = NULL WHERE id = ? OR call_sign = ?", [row.resource_id, row.resource_id]);
-        db.run("UPDATE fire_trucks SET status = 'ASSIGNED', assigned_incident_id = ? WHERE id = ? OR call_sign = ?", [row.incident_id, newResourceId, newResourceId]);
-      }
+      notes = notes
+        ? `${notes} [ADMIN OVERRIDE: Reassigned from ${row.resource_id} to ${newResourceId}]`
+        : `[ADMIN OVERRIDE: Reassigned to ${newResourceId}]`;
     } else if (action === 'UPDATE_STATUS') {
       if (data.newStatus) newStatus = data.newStatus;
       if (data.notes) notes = data.notes;
     }
 
-    db.run(
-      `UPDATE allocations SET resource_id = ?, status = ?, notes = ?, updated_at = ? WHERE id = ?`,
-      [newResourceId, newStatus, notes, now, allocationId]
-    );
+    const updatedRow = await db.transaction(async (tx) => {
+      if (action === 'CANCEL') {
+        if (row.resource_kind === 'AMBULANCE') {
+          await tx.run("UPDATE ambulances SET status = 'AVAILABLE', assigned_incident_id = NULL WHERE id = ? OR call_sign = ?", [
+            row.resource_id,
+            row.resource_id,
+          ]);
+        } else if (row.resource_kind === 'POLICE_UNIT') {
+          await tx.run("UPDATE police_units SET status = 'AVAILABLE', assigned_incident_id = NULL WHERE id = ? OR call_sign = ?", [
+            row.resource_id,
+            row.resource_id,
+          ]);
+        } else if (row.resource_kind === 'FIRE_TRUCK') {
+          await tx.run("UPDATE fire_trucks SET status = 'AVAILABLE', assigned_incident_id = NULL WHERE id = ? OR call_sign = ?", [
+            row.resource_id,
+            row.resource_id,
+          ]);
+        } else if (row.resource_kind === 'DISASTER_TEAM') {
+          await tx.run("UPDATE disaster_teams SET status = 'AVAILABLE', assigned_incident_id = NULL WHERE id = ? OR team_code = ?", [
+            row.resource_id,
+            row.resource_id,
+          ]);
+        }
+      } else if (action === 'REASSIGN') {
+        if (row.resource_kind === 'AMBULANCE') {
+          await tx.run("UPDATE ambulances SET status = 'AVAILABLE', assigned_incident_id = NULL WHERE id = ? OR call_sign = ?", [
+            row.resource_id,
+            row.resource_id,
+          ]);
+          await tx.run("UPDATE ambulances SET status = 'ASSIGNED', assigned_incident_id = ? WHERE id = ? OR call_sign = ?", [
+            row.incident_id,
+            newResourceId,
+            newResourceId,
+          ]);
+        } else if (row.resource_kind === 'POLICE_UNIT') {
+          await tx.run("UPDATE police_units SET status = 'AVAILABLE', assigned_incident_id = NULL WHERE id = ? OR call_sign = ?", [
+            row.resource_id,
+            row.resource_id,
+          ]);
+          await tx.run("UPDATE police_units SET status = 'ASSIGNED', assigned_incident_id = ? WHERE id = ? OR call_sign = ?", [
+            row.incident_id,
+            newResourceId,
+            newResourceId,
+          ]);
+        } else if (row.resource_kind === 'FIRE_TRUCK') {
+          await tx.run("UPDATE fire_trucks SET status = 'AVAILABLE', assigned_incident_id = NULL WHERE id = ? OR call_sign = ?", [
+            row.resource_id,
+            row.resource_id,
+          ]);
+          await tx.run("UPDATE fire_trucks SET status = 'ASSIGNED', assigned_incident_id = ? WHERE id = ? OR call_sign = ?", [
+            row.incident_id,
+            newResourceId,
+            newResourceId,
+          ]);
+        }
+      }
 
-    const updatedRow = db.queryOne('SELECT * FROM allocations WHERE id = ?', [allocationId]);
+      await tx.run(`UPDATE allocations SET resource_id = ?, status = ?, notes = ?, updated_at = ? WHERE id = ?`, [
+        newResourceId,
+        newStatus,
+        notes,
+        now,
+        allocationId,
+      ]);
 
-    this.logAudit({
+      return tx.queryOne('SELECT * FROM allocations WHERE id = ?', [allocationId]);
+    });
+
+    await this.logAudit({
       userEmail: operator,
       action: `ALLOCATION_OVERRIDE_${action}`,
       resourceType: 'ALLOCATION',
@@ -579,7 +580,7 @@ export class AdminService {
       agentRole: updatedRow.agent_role,
       status: updatedRow.status,
       dispatchedAt: updatedRow.dispatched_at,
-      distanceKm: updatedRow.distance_km,
+      distanceKm: Number(updatedRow.distance_km),
       estimatedArrivalDurationMinutes: updatedRow.estimated_arrival_minutes,
       destinationHospitalId: updatedRow.destination_hospital_id,
       notes: updatedRow.notes,
@@ -587,9 +588,15 @@ export class AdminService {
     };
   }
 
-  public mergeDuplicateIncidents(duplicateIncidentId: string, primaryIncidentId: string, operator = 'admin@aegis.gov'): Incident | null {
-    const dupRes = incidentService.getIncidentById(duplicateIncidentId);
-    const primRes = incidentService.getIncidentById(primaryIncidentId);
+  public async mergeDuplicateIncidents(
+    duplicateIncidentId: string,
+    primaryIncidentId: string,
+    operator = 'admin@aegis.gov'
+  ): Promise<Incident | null> {
+    const [dupRes, primRes] = await Promise.all([
+      incidentService.getIncidentById(duplicateIncidentId),
+      incidentService.getIncidentById(primaryIncidentId),
+    ]);
     const dup = dupRes?.incident;
     const prim = primRes?.incident;
     if (!dup || !prim) return null;
@@ -608,12 +615,12 @@ export class AdminService {
     };
     dup.updatedAt = now;
 
-    db.run(
-      `UPDATE incidents SET status = 'DUPLICATE', is_duplicate = 1, duplicate_of_id = ?, updated_at = ? WHERE id = ?`,
-      [prim.id, now, dup.id]
+    await db.run(
+      `UPDATE incidents SET status = 'DUPLICATE', is_duplicate = ?, duplicate_of_id = ?, updated_at = ? WHERE id = ?`,
+      [db.bool(true), prim.id, now, dup.id]
     );
 
-    this.logAudit({
+    await this.logAudit({
       userEmail: operator,
       action: 'INCIDENT_MERGE_DUPLICATE',
       resourceType: 'INCIDENT',
@@ -629,12 +636,12 @@ export class AdminService {
   // ---------------------------------------------------------------------------
   // 4. Resource Management (CRUD for Facilities & Fleets)
   // ---------------------------------------------------------------------------
-  public createHospital(data: Partial<Hospital>, operator = 'admin@aegis.gov'): Hospital {
+  public async createHospital(data: Partial<Hospital>, operator = 'admin@aegis.gov'): Promise<Hospital> {
     const id = data.id || `hosp-${Date.now()}`;
     const code = data.code || `HOSP-${Math.floor(100 + Math.random() * 900)}`;
     const now = new Date().toISOString();
 
-    db.run(
+    await db.run(
       `INSERT INTO hospitals (
         id, name, code, address, latitude, longitude, contact_phone, emergency_contact,
         total_beds, available_beds, icu_total_beds, icu_available_beds,
@@ -646,7 +653,7 @@ export class AdminService {
         id,
         data.name || 'City Trauma Center',
         code,
-        data.address || 'Central District, Aegis Metropolis',
+        data.address || 'Central District, Pune',
         data.location?.latitude || 18.5204,
         data.location?.longitude || 73.8567,
         data.contactPhone || '+91-20-8000100',
@@ -658,19 +665,19 @@ export class AdminService {
         data.emergencyTotalBeds || 30,
         data.emergencyAvailableBeds || 15,
         data.traumaLevel || 1,
-        data.hasHelipad ? 1 : 0,
-        data.hasBurnUnit ? 1 : 0,
-        data.hasCathLab ? 1 : 0,
+        db.bool(Boolean(data.hasHelipad)),
+        db.bool(Boolean(data.hasBurnUnit)),
+        db.bool(Boolean(data.hasCathLab)),
         data.totalAmbulances || 5,
         data.availableAmbulances || 5,
-        1,
+        db.bool(true),
         now,
         now,
       ]
     );
 
-    const created = hospitalService.getHospitalById(id)!;
-    this.logAudit({
+    const created = (await hospitalService.getHospitalById(id))!;
+    await this.logAudit({
       userEmail: operator,
       action: 'RESOURCE_CREATE_HOSPITAL',
       resourceType: 'HOSPITAL',
@@ -680,11 +687,11 @@ export class AdminService {
     return created;
   }
 
-  public updateHospital(id: string, data: Partial<Hospital>, operator = 'admin@aegis.gov'): Hospital | null {
-    const existing = hospitalService.getHospitalById(id);
+  public async updateHospital(id: string, data: Partial<Hospital>, operator = 'admin@aegis.gov'): Promise<Hospital | null> {
+    const existing = await hospitalService.getHospitalById(id);
     if (!existing) return null;
 
-    db.run(
+    await db.run(
       `UPDATE hospitals SET
         name = COALESCE(?, name),
         address = COALESCE(?, address),
@@ -712,13 +719,13 @@ export class AdminService {
         data.icuAvailableBeds ?? null,
         data.emergencyTotalBeds ?? null,
         data.emergencyAvailableBeds ?? null,
-        data.isActive !== undefined ? (data.isActive ? 1 : 0) : null,
+        db.optBool(data.isActive),
         id,
       ]
     );
 
-    const updated = hospitalService.getHospitalById(id);
-    this.logAudit({
+    const updated = await hospitalService.getHospitalById(id);
+    await this.logAudit({
       userEmail: operator,
       action: 'RESOURCE_UPDATE_HOSPITAL',
       resourceType: 'HOSPITAL',
@@ -729,12 +736,12 @@ export class AdminService {
     return updated;
   }
 
-  public deleteHospital(id: string, operator = 'admin@aegis.gov'): boolean {
-    const existing = hospitalService.getHospitalById(id);
+  public async deleteHospital(id: string, operator = 'admin@aegis.gov'): Promise<boolean> {
+    const existing = await hospitalService.getHospitalById(id);
     if (!existing) return false;
 
-    db.run('UPDATE hospitals SET is_active = 0 WHERE id = ?', [id]);
-    this.logAudit({
+    await db.run('UPDATE hospitals SET is_active = ? WHERE id = ?', [db.bool(false), id]);
+    await this.logAudit({
       userEmail: operator,
       action: 'RESOURCE_DEACTIVATE_HOSPITAL',
       resourceType: 'HOSPITAL',
@@ -743,12 +750,11 @@ export class AdminService {
     return true;
   }
 
-  // Police Station & Unit Management
-  public createPoliceStation(data: Partial<PoliceStation>, operator = 'admin@aegis.gov'): PoliceStation {
+  public async createPoliceStation(data: Partial<PoliceStation>, operator = 'admin@aegis.gov'): Promise<PoliceStation> {
     const id = data.id || `pol-${Date.now()}`;
     const code = data.code || `PS-${Math.floor(10 + Math.random() * 90)}`;
 
-    db.run(
+    await db.run(
       `INSERT INTO police_stations (id, name, code, division, address, latitude, longitude, contact_phone, total_units, available_units)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
@@ -756,7 +762,7 @@ export class AdminService {
         data.name || 'Precinct Station',
         code,
         data.division || 'Central',
-        data.address || 'Police Lines, Aegis Metropolis',
+        data.address || 'Police Lines, Pune',
         data.location?.latitude || 18.5204,
         data.location?.longitude || 73.8567,
         data.contactPhone || '100',
@@ -765,21 +771,22 @@ export class AdminService {
       ]
     );
 
-    this.logAudit({
+    await this.logAudit({
       userEmail: operator,
       action: 'RESOURCE_CREATE_POLICE_STATION',
       resourceType: 'POLICE_STATION',
       resourceId: id,
     });
 
-    return dispatchService.getAllPoliceStations().find((p) => p.id === id)!;
+    const stations = await dispatchService.getAllPoliceStations();
+    return stations.find((p) => p.id === id)!;
   }
 
-  public createPoliceUnit(data: Partial<PoliceUnit>, operator = 'admin@aegis.gov'): PoliceUnit {
+  public async createPoliceUnit(data: Partial<PoliceUnit>, operator = 'admin@aegis.gov'): Promise<PoliceUnit> {
     const id = data.id || `pol-u-${Date.now()}`;
     const callSign = data.callSign || `PATROL-${Math.floor(10 + Math.random() * 90)}`;
 
-    db.run(
+    await db.run(
       `INSERT INTO police_units (id, call_sign, station_id, vehicle_number, type, status, latitude, longitude)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [
@@ -794,22 +801,22 @@ export class AdminService {
       ]
     );
 
-    this.logAudit({
+    await this.logAudit({
       userEmail: operator,
       action: 'RESOURCE_CREATE_POLICE_UNIT',
       resourceType: 'POLICE_UNIT',
       resourceId: id,
     });
 
-    return dispatchService.getAllPoliceUnits().find((p) => p.id === id)!;
+    const units = await dispatchService.getAllPoliceUnits();
+    return units.find((p) => p.id === id)!;
   }
 
-  // Fire Station & Apparatus Management
-  public createFireStation(data: Partial<FireStation>, operator = 'admin@aegis.gov'): FireStation {
+  public async createFireStation(data: Partial<FireStation>, operator = 'admin@aegis.gov'): Promise<FireStation> {
     const id = data.id || `fire-${Date.now()}`;
     const code = data.code || `FS-${Math.floor(10 + Math.random() * 90)}`;
 
-    db.run(
+    await db.run(
       `INSERT INTO fire_stations (id, name, code, zone, address, latitude, longitude, contact_phone, total_trucks, available_trucks)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
@@ -817,7 +824,7 @@ export class AdminService {
         data.name || 'Fire & Rescue HQ',
         code,
         data.zone || 'Central',
-        data.address || 'Station Road, Aegis Metropolis',
+        data.address || 'Station Road, Pune',
         data.location?.latitude || 18.5204,
         data.location?.longitude || 73.8567,
         data.contactPhone || '101',
@@ -826,21 +833,22 @@ export class AdminService {
       ]
     );
 
-    this.logAudit({
+    await this.logAudit({
       userEmail: operator,
       action: 'RESOURCE_CREATE_FIRE_STATION',
       resourceType: 'FIRE_STATION',
       resourceId: id,
     });
 
-    return dispatchService.getAllFireStations().find((f) => f.id === id)!;
+    const stations = await dispatchService.getAllFireStations();
+    return stations.find((f) => f.id === id)!;
   }
 
-  public createFireTruck(data: Partial<FireTruck>, operator = 'admin@aegis.gov'): FireTruck {
+  public async createFireTruck(data: Partial<FireTruck>, operator = 'admin@aegis.gov'): Promise<FireTruck> {
     const id = data.id || `ft-${Date.now()}`;
     const callSign = data.callSign || `TENDER-${Math.floor(10 + Math.random() * 90)}`;
 
-    db.run(
+    await db.run(
       `INSERT INTO fire_trucks (id, call_sign, station_id, vehicle_number, type, water_capacity_liters, foam_capacity_liters, ladder_height_meters, status, latitude, longitude)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
@@ -858,21 +866,22 @@ export class AdminService {
       ]
     );
 
-    this.logAudit({
+    await this.logAudit({
       userEmail: operator,
       action: 'RESOURCE_CREATE_FIRE_TRUCK',
       resourceType: 'FIRE_TRUCK',
       resourceId: id,
     });
 
-    return dispatchService.getAllFireTrucks().find((f) => f.id === id)!;
+    const trucks = await dispatchService.getAllFireTrucks();
+    return trucks.find((f) => f.id === id)!;
   }
 
   // ---------------------------------------------------------------------------
   // 5. User Management (CRUD, Role Assignment, Lockout, Password Reset)
   // ---------------------------------------------------------------------------
-  public getAllUsers(): Omit<User, 'passwordHash' | 'twoFactorSecret'>[] {
-    const rows = db.query('SELECT * FROM users ORDER BY created_at DESC');
+  public async getAllUsers(): Promise<Omit<User, 'passwordHash' | 'twoFactorSecret'>[]> {
+    const rows = await db.query('SELECT * FROM users ORDER BY created_at DESC');
     return rows.map((r: any) => ({
       id: r.id,
       email: r.email,
@@ -901,7 +910,7 @@ export class AdminService {
     },
     operator = 'admin@aegis.gov'
   ): Promise<Omit<User, 'passwordHash' | 'twoFactorSecret'>> {
-    const existing = db.queryOne('SELECT id FROM users WHERE email = ?', [data.email.toLowerCase().trim()]);
+    const existing = await db.queryOne('SELECT id FROM users WHERE email = ?', [data.email.toLowerCase().trim()]);
     if (existing) {
       throw new Error(`User with email ${data.email} already exists.`);
     }
@@ -910,7 +919,7 @@ export class AdminService {
     const passwordHash = await bcrypt.hash(data.password, 10);
     const now = new Date().toISOString();
 
-    db.run(
+    await db.run(
       `INSERT INTO users (
         id, email, password_hash, full_name, phone, role, organization_id,
         is_2fa_enabled, failed_login_attempts, is_active, created_at, updated_at
@@ -923,15 +932,15 @@ export class AdminService {
         data.phone,
         data.role,
         data.organizationId || null,
-        data.role === 'ADMIN' ? 1 : 0, // Mandatory 2FA for Admin
+        db.bool(data.role === 'ADMIN'),
         0,
-        1,
+        db.bool(true),
         now,
         now,
       ]
     );
 
-    this.logAudit({
+    await this.logAudit({
       userEmail: operator,
       action: 'USER_CREATED',
       resourceType: 'USER',
@@ -939,11 +948,11 @@ export class AdminService {
       newState: { email: data.email, role: data.role, fullName: data.fullName },
     });
 
-    const user = this.getAllUsers().find((u) => u.id === id)!;
-    return user;
+    const users = await this.getAllUsers();
+    return users.find((u) => u.id === id)!;
   }
 
-  public updateUser(
+  public async updateUser(
     id: string,
     data: {
       fullName?: string;
@@ -953,8 +962,8 @@ export class AdminService {
       isActive?: boolean;
     },
     operator = 'admin@aegis.gov'
-  ): Omit<User, 'passwordHash' | 'twoFactorSecret'> | null {
-    const user = db.queryOne('SELECT * FROM users WHERE id = ?', [id]);
+  ): Promise<Omit<User, 'passwordHash' | 'twoFactorSecret'> | null> {
+    const user = await db.queryOne('SELECT * FROM users WHERE id = ?', [id]);
     if (!user) return null;
 
     const previousState = {
@@ -964,7 +973,7 @@ export class AdminService {
       isActive: Boolean(user.is_active),
     };
 
-    db.run(
+    await db.run(
       `UPDATE users SET
         full_name = COALESCE(?, full_name),
         phone = COALESCE(?, phone),
@@ -978,12 +987,12 @@ export class AdminService {
         data.phone ?? null,
         data.role ?? null,
         data.organizationId ?? null,
-        data.isActive !== undefined ? (data.isActive ? 1 : 0) : null,
+        db.optBool(data.isActive),
         id,
       ]
     );
 
-    this.logAudit({
+    await this.logAudit({
       userEmail: operator,
       action: 'USER_UPDATED',
       resourceType: 'USER',
@@ -992,20 +1001,21 @@ export class AdminService {
       newState: data,
     });
 
-    return this.getAllUsers().find((u) => u.id === id) || null;
+    const users = await this.getAllUsers();
+    return users.find((u) => u.id === id) || null;
   }
 
   public async resetUserPassword(id: string, newPassword: string, operator = 'admin@aegis.gov'): Promise<boolean> {
-    const user = db.queryOne('SELECT id, email FROM users WHERE id = ?', [id]);
+    const user = await db.queryOne('SELECT id, email FROM users WHERE id = ?', [id]);
     if (!user) return false;
 
     const passwordHash = await bcrypt.hash(newPassword, 10);
-    db.run('UPDATE users SET password_hash = ?, failed_login_attempts = 0, lockout_until = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [
-      passwordHash,
-      id,
-    ]);
+    await db.run(
+      'UPDATE users SET password_hash = ?, failed_login_attempts = 0, lockout_until = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      [passwordHash, id]
+    );
 
-    this.logAudit({
+    await this.logAudit({
       userEmail: operator,
       action: 'USER_PASSWORD_RESET',
       resourceType: 'USER',
@@ -1015,11 +1025,11 @@ export class AdminService {
     return true;
   }
 
-  public forceUserLogout(id: string, operator = 'admin@aegis.gov'): boolean {
-    const user = db.queryOne('SELECT id, email FROM users WHERE id = ?', [id]);
+  public async forceUserLogout(id: string, operator = 'admin@aegis.gov'): Promise<boolean> {
+    const user = await db.queryOne('SELECT id, email FROM users WHERE id = ?', [id]);
     if (!user) return false;
 
-    this.logAudit({
+    await this.logAudit({
       userEmail: operator,
       action: 'USER_FORCE_LOGOUT',
       resourceType: 'USER',
@@ -1030,13 +1040,16 @@ export class AdminService {
     return true;
   }
 
-  public toggleUserActive(id: string, isActive: boolean, operator = 'admin@aegis.gov'): boolean {
-    const user = db.queryOne('SELECT id, email, is_active FROM users WHERE id = ?', [id]);
+  public async toggleUserActive(id: string, isActive: boolean, operator = 'admin@aegis.gov'): Promise<boolean> {
+    const user = await db.queryOne('SELECT id, email, is_active FROM users WHERE id = ?', [id]);
     if (!user) return false;
 
-    db.run('UPDATE users SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [isActive ? 1 : 0, id]);
+    await db.run('UPDATE users SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [
+      db.bool(isActive),
+      id,
+    ]);
 
-    this.logAudit({
+    await this.logAudit({
       userEmail: operator,
       action: isActive ? 'USER_ACTIVATED' : 'USER_DISABLED',
       resourceType: 'USER',
@@ -1051,8 +1064,8 @@ export class AdminService {
   // ---------------------------------------------------------------------------
   // 6. Reports & Aggregated Analytics (Daily / Weekly / Monthly)
   // ---------------------------------------------------------------------------
-  public getAggregatedReport(timeframe: 'daily' | 'weekly' | 'monthly' = 'daily') {
-    const metrics = this.getCommandCenterMetrics();
+  public async getAggregatedReport(timeframe: 'daily' | 'weekly' | 'monthly' = 'daily') {
+    const metrics = await this.getCommandCenterMetrics();
     const days = timeframe === 'daily' ? 1 : timeframe === 'weekly' ? 7 : 30;
 
     return {
@@ -1076,7 +1089,7 @@ export class AdminService {
         emergencyBedAvailability: metrics.fleetUtilization.hospitalBeds.emergencyAvailable,
       },
       recommendations: [
-        'Maintain additional 2 ALS ambulances on standby in Aegis North zone due to 28% higher call volume.',
+        'Maintain additional 2 ALS ambulances on standby in PCMC / North zone due to higher call volume.',
         'Review false-report cluster in West industrial quadrant; rate limit automated sensor triggers.',
         'ICU reserve in Central General Hospital is currently optimal at 15+ available beds.',
       ],
@@ -1086,7 +1099,7 @@ export class AdminService {
   // ---------------------------------------------------------------------------
   // 7. Emergency Broadcast Tool (Public & Geo-Fenced Alerts)
   // ---------------------------------------------------------------------------
-  public sendBroadcastAlert(
+  public async sendBroadcastAlert(
     data: {
       title: string;
       message: string;
@@ -1097,12 +1110,12 @@ export class AdminService {
       radiusMeters?: number;
     },
     operator = 'admin@aegis.gov'
-  ): BroadcastAlertRecord {
+  ): Promise<BroadcastAlertRecord> {
     const id = `bc-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
     const now = new Date().toISOString();
-    const recipientCount = data.radiusMeters ? 350 : 12450; // Simulated recipient counter
+    const recipientCount = data.radiusMeters ? 350 : 12450;
 
-    db.run(
+    await db.run(
       `INSERT INTO broadcast_alerts (
         id, title, message, severity, target_area, latitude, longitude, radius_meters, sent_by, recipient_count, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -1111,7 +1124,7 @@ export class AdminService {
         data.title,
         data.message,
         data.severity,
-        data.targetArea || 'ALL_METROPOLIS',
+        data.targetArea || 'ALL_PMC_PCMC',
         data.latitude || null,
         data.longitude || null,
         data.radiusMeters || null,
@@ -1126,7 +1139,7 @@ export class AdminService {
       title: data.title,
       message: data.message,
       severity: data.severity,
-      targetArea: data.targetArea || 'ALL_METROPOLIS',
+      targetArea: data.targetArea || 'ALL_PMC_PCMC',
       latitude: data.latitude,
       longitude: data.longitude,
       radiusMeters: data.radiusMeters,
@@ -1135,10 +1148,9 @@ export class AdminService {
       createdAt: now,
     };
 
-    // Broadcast over WebSocket grid to all citizen web & mobile apps
     socketService.broadcast('EMERGENCY_BROADCAST', record);
 
-    this.logAudit({
+    await this.logAudit({
       userEmail: operator,
       action: 'EMERGENCY_BROADCAST_SENT',
       resourceType: 'BROADCAST',
@@ -1149,16 +1161,16 @@ export class AdminService {
     return record;
   }
 
-  public getBroadcastAlerts(): BroadcastAlertRecord[] {
-    const rows = db.query('SELECT * FROM broadcast_alerts ORDER BY created_at DESC LIMIT 50');
+  public async getBroadcastAlerts(): Promise<BroadcastAlertRecord[]> {
+    const rows = await db.query('SELECT * FROM broadcast_alerts ORDER BY created_at DESC LIMIT 50');
     return rows.map((r: any) => ({
       id: r.id,
       title: r.title,
       message: r.message,
       severity: r.severity,
       targetArea: r.target_area,
-      latitude: r.latitude,
-      longitude: r.longitude,
+      latitude: r.latitude !== null && r.latitude !== undefined ? Number(r.latitude) : undefined,
+      longitude: r.longitude !== null && r.longitude !== undefined ? Number(r.longitude) : undefined,
       radiusMeters: r.radius_meters,
       sentBy: r.sent_by,
       recipientCount: r.recipient_count,
@@ -1169,23 +1181,36 @@ export class AdminService {
   // ---------------------------------------------------------------------------
   // 8. System Health Diagnostics & Realtime Infrastructure Telemetry
   // ---------------------------------------------------------------------------
-  public getSystemHealth() {
+  public async getSystemHealth() {
     const mem = process.memoryUsage();
     const uptime = Math.floor(process.uptime());
 
-    // Row counts for SQLite / Postgres
-    const incidentCount = db.queryOne('SELECT COUNT(*) as c FROM incidents')?.c || 0;
-    const allocationCount = db.queryOne('SELECT COUNT(*) as c FROM allocations')?.c || 0;
-    const userCount = db.queryOne('SELECT COUNT(*) as c FROM users')?.c || 0;
-    const hospitalCount = db.queryOne('SELECT COUNT(*) as c FROM hospitals')?.c || 0;
-    const ambulanceCount = db.queryOne('SELECT COUNT(*) as c FROM ambulances')?.c || 0;
-    const policeCount = db.queryOne('SELECT COUNT(*) as c FROM police_units')?.c || 0;
-    const fireCount = db.queryOne('SELECT COUNT(*) as c FROM fire_trucks')?.c || 0;
-    const disasterCount = db.queryOne('SELECT COUNT(*) as c FROM disaster_teams')?.c || 0;
-    const auditCount = db.queryOne('SELECT COUNT(*) as c FROM audit_logs')?.c || 0;
-    const agentLogCount = db.queryOne('SELECT COUNT(*) as c FROM agent_logs')?.c || 0;
+    const [
+      incRow,
+      allocRow,
+      userRow,
+      hospRow,
+      ambRow,
+      polRow,
+      fireRow,
+      disRow,
+      auditRow,
+      agentLogRow,
+    ] = await Promise.all([
+      db.queryOne('SELECT COUNT(*) as c FROM incidents'),
+      db.queryOne('SELECT COUNT(*) as c FROM allocations'),
+      db.queryOne('SELECT COUNT(*) as c FROM users'),
+      db.queryOne('SELECT COUNT(*) as c FROM hospitals'),
+      db.queryOne('SELECT COUNT(*) as c FROM ambulances'),
+      db.queryOne('SELECT COUNT(*) as c FROM police_units'),
+      db.queryOne('SELECT COUNT(*) as c FROM fire_trucks'),
+      db.queryOne('SELECT COUNT(*) as c FROM disaster_teams'),
+      db.queryOne('SELECT COUNT(*) as c FROM audit_logs'),
+      db.queryOne('SELECT COUNT(*) as c FROM agent_logs'),
+    ]);
 
     const agentStatuses = this.getAgentStatuses();
+    const dbProvider = db.getProvider();
 
     return {
       status: 'HEALTHY',
@@ -1200,20 +1225,25 @@ export class AdminService {
         externalMb: Math.round(mem.external / 1024 / 1024),
       },
       database: {
-        engine: 'SQLite Native (v22.x) / PostgreSQL Ready',
+        provider: dbProvider,
+        engine: dbProvider === 'postgres' ? 'PostgreSQL + PostGIS' : `SQLite Native (${process.version})`,
         status: 'CONNECTED',
         tables: {
-          incidents: incidentCount,
-          allocations: allocationCount,
-          users: userCount,
-          hospitals: hospitalCount,
-          ambulances: ambulanceCount,
-          policeUnits: policeCount,
-          fireTrucks: fireCount,
-          disasterTeams: disasterCount,
-          auditLogs: auditCount,
-          agentLogs: agentLogCount,
+          incidents: Number(incRow?.c || 0),
+          allocations: Number(allocRow?.c || 0),
+          users: Number(userRow?.c || 0),
+          hospitals: Number(hospRow?.c || 0),
+          ambulances: Number(ambRow?.c || 0),
+          policeUnits: Number(polRow?.c || 0),
+          fireTrucks: Number(fireRow?.c || 0),
+          disasterTeams: Number(disRow?.c || 0),
+          auditLogs: Number(auditRow?.c || 0),
+          agentLogs: Number(agentLogRow?.c || 0),
         },
+      },
+      eventBus: {
+        type: eventBus.getMode(),
+        ready: eventBus.isReady(),
       },
       agents: agentStatuses,
       websocket: {

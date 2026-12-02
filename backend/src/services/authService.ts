@@ -99,42 +99,6 @@ export interface SessionInfo {
 }
 
 export class AuthService {
-  constructor() {
-    this.ensureTables();
-  }
-
-  private ensureTables(): void {
-    try {
-      db.run(`
-        CREATE TABLE IF NOT EXISTS refresh_tokens (
-          id TEXT PRIMARY KEY,
-          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-          token_hash TEXT NOT NULL,
-          device_id TEXT,
-          device_name TEXT,
-          ip_address TEXT,
-          user_agent TEXT,
-          is_revoked INTEGER NOT NULL DEFAULT 0,
-          expires_at TEXT NOT NULL,
-          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          revoked_at TEXT
-        )
-      `);
-      db.run(`
-        CREATE TABLE IF NOT EXISTS password_resets (
-          id TEXT PRIMARY KEY,
-          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-          token_hash TEXT NOT NULL,
-          expires_at TEXT NOT NULL,
-          is_used INTEGER NOT NULL DEFAULT 0,
-          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        )
-      `);
-    } catch {
-      // Ignore if table exists
-    }
-  }
-
   // ---------------------------------------------------------------------------
   // 1. Password Policy & Verification
   // ---------------------------------------------------------------------------
@@ -180,14 +144,13 @@ export class AuthService {
   }
 
   public async setup2FA(userId: string): Promise<{ secret: string; uri: string }> {
-    const user = db.queryOne('SELECT * FROM users WHERE id = ?', [userId]);
+    const user = await db.queryOne('SELECT * FROM users WHERE id = ?', [userId]);
     if (!user) throw new Error('User not found');
     const { secret, uri } = this.generateTotpSecret(user.email);
 
-    // Save temporary secret to user until verified
-    db.run('UPDATE users SET two_factor_secret = ? WHERE id = ?', [secret, userId]);
+    await db.run('UPDATE users SET two_factor_secret = ? WHERE id = ?', [secret, userId]);
 
-    adminService.logAudit({
+    await adminService.logAudit({
       userId: user.id,
       userEmail: user.email,
       userRole: user.role,
@@ -200,7 +163,7 @@ export class AuthService {
   }
 
   public async verifyAndEnable2FA(userId: string, totpCode: string): Promise<boolean> {
-    const user = db.queryOne('SELECT * FROM users WHERE id = ?', [userId]);
+    const user = await db.queryOne('SELECT * FROM users WHERE id = ?', [userId]);
     if (!user || !user.two_factor_secret) {
       throw new Error('No pending 2FA secret found. Please initiate 2FA setup first.');
     }
@@ -210,9 +173,12 @@ export class AuthService {
       throw new Error('Invalid 2FA code. Please verify the code in your authenticator app.');
     }
 
-    db.run('UPDATE users SET is_2fa_enabled = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [userId]);
+    await db.run('UPDATE users SET is_2fa_enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [
+      db.bool(true),
+      userId,
+    ]);
 
-    adminService.logAudit({
+    await adminService.logAudit({
       userId: user.id,
       userEmail: user.email,
       userRole: user.role,
@@ -225,7 +191,7 @@ export class AuthService {
   }
 
   public async disable2FA(userId: string, passwordVerify: string): Promise<boolean> {
-    const user = db.queryOne('SELECT * FROM users WHERE id = ?', [userId]);
+    const user = await db.queryOne('SELECT * FROM users WHERE id = ?', [userId]);
     if (!user) throw new Error('User not found');
 
     if (user.role === 'ADMIN') {
@@ -237,9 +203,12 @@ export class AuthService {
       throw new Error('Invalid password. Re-authentication failed.');
     }
 
-    db.run('UPDATE users SET is_2fa_enabled = 0, two_factor_secret = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [userId]);
+    await db.run(
+      'UPDATE users SET is_2fa_enabled = ?, two_factor_secret = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      [db.bool(false), userId]
+    );
 
-    adminService.logAudit({
+    await adminService.logAudit({
       userId: user.id,
       userEmail: user.email,
       userRole: user.role,
@@ -281,12 +250,12 @@ export class AuthService {
       }
   > {
     const cleanEmail = email.toLowerCase().trim();
-    const user = db.queryOne('SELECT * FROM users WHERE email = ?', [cleanEmail]);
+    const user = await db.queryOne('SELECT * FROM users WHERE email = ?', [cleanEmail]);
     const ip = options?.ipAddress || '127.0.0.1';
     const ua = options?.userAgent || 'Aegis-WebClient/1.0';
 
     if (!user) {
-      adminService.logAudit({
+      await adminService.logAudit({
         userEmail: cleanEmail,
         action: 'LOGIN_FAILED_UNKNOWN_USER',
         resourceType: 'AUTH',
@@ -298,7 +267,7 @@ export class AuthService {
     }
 
     if (!user.is_active) {
-      adminService.logAudit({
+      await adminService.logAudit({
         userId: user.id,
         userEmail: user.email,
         userRole: user.role,
@@ -311,13 +280,12 @@ export class AuthService {
       throw new Error('Account has been deactivated. Please contact an administrator.');
     }
 
-    // Check account lockout
     const now = new Date();
     if (user.lockout_until) {
       const lockoutDate = new Date(user.lockout_until);
       if (lockoutDate > now) {
         const remainingMinutes = Math.ceil((lockoutDate.getTime() - now.getTime()) / 60000);
-        adminService.logAudit({
+        await adminService.logAudit({
           userId: user.id,
           userEmail: user.email,
           userRole: user.role,
@@ -331,7 +299,6 @@ export class AuthService {
       }
     }
 
-    // Verify Password
     const isPasswordValid = await bcrypt.compare(password, user.password_hash);
     if (!isPasswordValid) {
       const failedAttempts = (user.failed_login_attempts || 0) + 1;
@@ -345,9 +312,9 @@ export class AuthService {
       }
       params.push(user.id);
 
-      db.run(`UPDATE users SET failed_login_attempts = ? ${lockoutSql} WHERE id = ?`, params);
+      await db.run(`UPDATE users SET failed_login_attempts = ? ${lockoutSql} WHERE id = ?`, params);
 
-      adminService.logAudit({
+      await adminService.logAudit({
         userId: user.id,
         userEmail: user.email,
         userRole: user.role,
@@ -365,22 +332,21 @@ export class AuthService {
       throw new Error(`Invalid email or password. ${remaining} attempt(s) remaining before account lockout.`);
     }
 
-    // Password is valid - check 2FA requirements
     const is2FaRequired = Boolean(user.is_2fa_enabled) || user.role === 'ADMIN';
 
     if (is2FaRequired) {
-      // If TOTP code was not provided, issue 2FA challenge
       if (!options?.totpCode) {
         if (!user.two_factor_secret) {
           const { secret } = this.generateTotpSecret(user.email);
           if (user.role === 'ADMIN') {
-            db.run(
-              'UPDATE users SET two_factor_secret = ?, is_2fa_enabled = 0 WHERE id = ?',
-              [secret, user.id]
-            );
-            user.is_2fa_enabled = 0;
+            await db.run('UPDATE users SET two_factor_secret = ?, is_2fa_enabled = ? WHERE id = ?', [
+              secret,
+              db.bool(false),
+              user.id,
+            ]);
+            user.is_2fa_enabled = false;
           } else {
-            db.run('UPDATE users SET two_factor_secret = ? WHERE id = ?', [secret, user.id]);
+            await db.run('UPDATE users SET two_factor_secret = ? WHERE id = ?', [secret, user.id]);
           }
           user.two_factor_secret = secret;
         }
@@ -391,7 +357,7 @@ export class AuthService {
           { expiresIn: '5m' }
         );
 
-        adminService.logAudit({
+        await adminService.logAudit({
           userId: user.id,
           userEmail: user.email,
           userRole: user.role,
@@ -411,15 +377,13 @@ export class AuthService {
         };
       }
 
-      // Verify provided TOTP code
       if (!user.two_factor_secret) {
-        // Admin accounts must have secret set or configured
         throw new Error('2FA secret is not configured for this account. Contact system administrator.');
       }
 
       const isTotpValid = this.verifyTotp(user.two_factor_secret, options.totpCode);
       if (!isTotpValid) {
-        adminService.logAudit({
+        await adminService.logAudit({
           userId: user.id,
           userEmail: user.email,
           userRole: user.role,
@@ -433,17 +397,15 @@ export class AuthService {
       }
     }
 
-    // Successful authentication: Reset failed attempts & update login timestamp
     const nowIso = now.toISOString();
-    db.run(
-      'UPDATE users SET failed_login_attempts = 0, lockout_until = NULL, last_login_at = ? WHERE id = ?',
-      [nowIso, user.id]
-    );
+    await db.run('UPDATE users SET failed_login_attempts = 0, lockout_until = NULL, last_login_at = ? WHERE id = ?', [
+      nowIso,
+      user.id,
+    ]);
 
-    // Create session and issue JWT tokens
-    const { accessToken, refreshToken, sessionId } = this.createSession(user, options);
+    const { accessToken, refreshToken, sessionId } = await this.createSession(user, options);
 
-    adminService.logAudit({
+    await adminService.logAudit({
       userId: user.id,
       userEmail: user.email,
       userRole: user.role,
@@ -503,7 +465,7 @@ export class AuthService {
       throw new Error('2FA session expired. Please log in again.');
     }
 
-    const user = db.queryOne('SELECT * FROM users WHERE id = ?', [decoded.userId]);
+    const user = await db.queryOne('SELECT * FROM users WHERE id = ?', [decoded.userId]);
     if (!user || !user.is_active) {
       throw new Error('User not found or deactivated');
     }
@@ -514,7 +476,7 @@ export class AuthService {
 
     const isTotpValid = this.verifyTotp(user.two_factor_secret, totpCode);
     if (!isTotpValid) {
-      adminService.logAudit({
+      await adminService.logAudit({
         userId: user.id,
         userEmail: user.email,
         userRole: user.role,
@@ -527,21 +489,22 @@ export class AuthService {
     }
 
     if (user.role === 'ADMIN' && !user.is_2fa_enabled) {
-      db.run(
-        'UPDATE users SET is_2fa_enabled = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
-        [user.id]
-      );
+      await db.run('UPDATE users SET is_2fa_enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [
+        db.bool(true),
+        user.id,
+      ]);
+      user.is_2fa_enabled = true;
     }
 
     const nowIso = new Date().toISOString();
-    db.run(
-      'UPDATE users SET failed_login_attempts = 0, lockout_until = NULL, last_login_at = ? WHERE id = ?',
-      [nowIso, user.id]
-    );
+    await db.run('UPDATE users SET failed_login_attempts = 0, lockout_until = NULL, last_login_at = ? WHERE id = ?', [
+      nowIso,
+      user.id,
+    ]);
 
-    const { accessToken, refreshToken, sessionId } = this.createSession(user, options);
+    const { accessToken, refreshToken, sessionId } = await this.createSession(user, options);
 
-    adminService.logAudit({
+    await adminService.logAudit({
       userId: user.id,
       userEmail: user.email,
       userRole: user.role,
@@ -577,7 +540,7 @@ export class AuthService {
   // ---------------------------------------------------------------------------
   // 4. Session & Refresh Token Rotation Pipeline
   // ---------------------------------------------------------------------------
-  public createSession(
+  public async createSession(
     user: any,
     options?: {
       ipAddress?: string;
@@ -585,7 +548,7 @@ export class AuthService {
       deviceId?: string;
       deviceName?: string;
     }
-  ): { accessToken: string; refreshToken: string; sessionId: string } {
+  ): Promise<{ accessToken: string; refreshToken: string; sessionId: string }> {
     const sessionId = `sess-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
     const refreshToken = crypto.randomBytes(40).toString('hex');
     const tokenHash = crypto.createHash('sha256').update(refreshToken).digest('hex');
@@ -593,7 +556,7 @@ export class AuthService {
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
     const nowIso = new Date().toISOString();
 
-    db.run(
+    await db.run(
       `INSERT INTO refresh_tokens (
         id, user_id, token_hash, device_id, device_name, ip_address, user_agent, is_revoked, expires_at, created_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -605,7 +568,7 @@ export class AuthService {
         options?.deviceName || 'Standard Terminal',
         options?.ipAddress || '127.0.0.1',
         options?.userAgent || 'Aegis-Client/1.0',
-        0,
+        db.bool(false),
         expiresAt,
         nowIso,
       ]
@@ -636,7 +599,7 @@ export class AuthService {
     }
 
     const tokenHash = crypto.createHash('sha256').update(oldRefreshToken).digest('hex');
-    const row = db.queryOne('SELECT * FROM refresh_tokens WHERE token_hash = ?', [tokenHash]);
+    const row = await db.queryOne('SELECT * FROM refresh_tokens WHERE token_hash = ?', [tokenHash]);
 
     if (!row) {
       throw new Error('Invalid refresh token');
@@ -644,11 +607,14 @@ export class AuthService {
 
     const now = new Date();
 
-    // Token Reuse / Theft Detection: If token is already revoked, invalidate all sessions!
-    if (row.is_revoked) {
-      db.run('UPDATE refresh_tokens SET is_revoked = 1, revoked_at = ? WHERE user_id = ?', [now.toISOString(), row.user_id]);
+    if (Boolean(row.is_revoked)) {
+      await db.run('UPDATE refresh_tokens SET is_revoked = ?, revoked_at = ? WHERE user_id = ?', [
+        db.bool(true),
+        now.toISOString(),
+        row.user_id,
+      ]);
 
-      adminService.logAudit({
+      await adminService.logAudit({
         userId: row.user_id,
         action: 'SECURITY_ALERT_REFRESH_TOKEN_THEFT_DETECTED',
         resourceType: 'AUTH',
@@ -664,39 +630,42 @@ export class AuthService {
       throw new Error('Refresh token expired. Please log in again.');
     }
 
-    // Revoke old token
     const nowIso = now.toISOString();
-    db.run('UPDATE refresh_tokens SET is_revoked = 1, revoked_at = ? WHERE id = ?', [nowIso, row.id]);
-
-    // Retrieve user
-    const user = db.queryOne('SELECT * FROM users WHERE id = ?', [row.user_id]);
+    const user = await db.queryOne('SELECT * FROM users WHERE id = ?', [row.user_id]);
     if (!user || !user.is_active) {
       throw new Error('User account not found or deactivated');
     }
 
-    // Generate new refresh token and access token
     const newRefreshToken = crypto.randomBytes(40).toString('hex');
     const newTokenHash = crypto.createHash('sha256').update(newRefreshToken).digest('hex');
     const newSessionId = `sess-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
     const newExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
-    db.run(
-      `INSERT INTO refresh_tokens (
-        id, user_id, token_hash, device_id, device_name, ip_address, user_agent, is_revoked, expires_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        newSessionId,
-        user.id,
-        newTokenHash,
-        row.device_id,
-        row.device_name,
-        options?.ipAddress || row.ip_address,
-        options?.userAgent || row.user_agent,
-        0,
-        newExpiresAt,
+    await db.transaction(async (tx) => {
+      await tx.run('UPDATE refresh_tokens SET is_revoked = ?, revoked_at = ? WHERE id = ?', [
+        db.bool(true),
         nowIso,
-      ]
-    );
+        row.id,
+      ]);
+
+      await tx.run(
+        `INSERT INTO refresh_tokens (
+          id, user_id, token_hash, device_id, device_name, ip_address, user_agent, is_revoked, expires_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          newSessionId,
+          user.id,
+          newTokenHash,
+          row.device_id,
+          row.device_name,
+          options?.ipAddress || row.ip_address,
+          options?.userAgent || row.user_agent,
+          db.bool(false),
+          newExpiresAt,
+          nowIso,
+        ]
+      );
+    });
 
     const tokenPayload: AuthTokenPayload = {
       userId: user.id,
@@ -714,21 +683,23 @@ export class AuthService {
     return { accessToken, refreshToken: newRefreshToken };
   }
 
-  public logout(refreshToken?: string): void {
+  public async logout(refreshToken?: string): Promise<void> {
     if (!refreshToken) return;
     const tokenHash = crypto.createHash('sha256').update(refreshToken).digest('hex');
-    db.run('UPDATE refresh_tokens SET is_revoked = 1, revoked_at = ? WHERE token_hash = ?', [
+    await db.run('UPDATE refresh_tokens SET is_revoked = ?, revoked_at = ? WHERE token_hash = ?', [
+      db.bool(true),
       new Date().toISOString(),
       tokenHash,
     ]);
   }
 
-  public logoutAll(userId: string): void {
-    db.run('UPDATE refresh_tokens SET is_revoked = 1, revoked_at = ? WHERE user_id = ?', [
+  public async logoutAll(userId: string): Promise<void> {
+    await db.run('UPDATE refresh_tokens SET is_revoked = ?, revoked_at = ? WHERE user_id = ?', [
+      db.bool(true),
       new Date().toISOString(),
       userId,
     ]);
-    adminService.logAudit({
+    await adminService.logAudit({
       userId,
       action: 'LOGOUT_ALL_SESSIONS',
       resourceType: 'AUTH',
@@ -736,10 +707,10 @@ export class AuthService {
     });
   }
 
-  public getUserSessions(userId: string, currentSessionId?: string): SessionInfo[] {
-    const rows = db.query(
-      'SELECT * FROM refresh_tokens WHERE user_id = ? AND is_revoked = 0 AND expires_at > ? ORDER BY created_at DESC',
-      [userId, new Date().toISOString()]
+  public async getUserSessions(userId: string, currentSessionId?: string): Promise<SessionInfo[]> {
+    const rows = await db.query(
+      'SELECT * FROM refresh_tokens WHERE user_id = ? AND is_revoked = ? AND expires_at > ? ORDER BY created_at DESC',
+      [userId, db.bool(false), new Date().toISOString()]
     );
 
     return rows.map((r: any) => ({
@@ -755,11 +726,12 @@ export class AuthService {
     }));
   }
 
-  public revokeSession(sessionId: string, userId: string): boolean {
-    const row = db.queryOne('SELECT id FROM refresh_tokens WHERE id = ? AND user_id = ?', [sessionId, userId]);
+  public async revokeSession(sessionId: string, userId: string): Promise<boolean> {
+    const row = await db.queryOne('SELECT id FROM refresh_tokens WHERE id = ? AND user_id = ?', [sessionId, userId]);
     if (!row) return false;
 
-    db.run('UPDATE refresh_tokens SET is_revoked = 1, revoked_at = ? WHERE id = ?', [
+    await db.run('UPDATE refresh_tokens SET is_revoked = ?, revoked_at = ? WHERE id = ?', [
+      db.bool(true),
       new Date().toISOString(),
       sessionId,
     ]);
@@ -771,9 +743,8 @@ export class AuthService {
   // ---------------------------------------------------------------------------
   public async requestPasswordReset(email: string): Promise<{ resetToken: string; expiresAt: string }> {
     const cleanEmail = email.toLowerCase().trim();
-    const user = db.queryOne('SELECT * FROM users WHERE email = ?', [cleanEmail]);
+    const user = await db.queryOne('SELECT * FROM users WHERE email = ?', [cleanEmail]);
     if (!user) {
-      // Return simulated token to prevent user enumeration attacks
       return {
         resetToken: crypto.randomBytes(32).toString('hex'),
         expiresAt: new Date(Date.now() + 3600000).toISOString(),
@@ -783,14 +754,14 @@ export class AuthService {
     const resetToken = crypto.randomBytes(32).toString('hex');
     const tokenHash = crypto.createHash('sha256').update(resetToken).digest('hex');
     const id = `pwd-reset-${Date.now()}`;
-    const expiresAt = new Date(Date.now() + 3600000).toISOString(); // 1 hour
+    const expiresAt = new Date(Date.now() + 3600000).toISOString();
 
-    db.run(
+    await db.run(
       `INSERT INTO password_resets (id, user_id, token_hash, expires_at, is_used) VALUES (?, ?, ?, ?, ?)`,
-      [id, user.id, tokenHash, expiresAt, 0]
+      [id, user.id, tokenHash, expiresAt, db.bool(false)]
     );
 
-    adminService.logAudit({
+    await adminService.logAudit({
       userId: user.id,
       userEmail: user.email,
       userRole: user.role,
@@ -809,7 +780,10 @@ export class AuthService {
     }
 
     const tokenHash = crypto.createHash('sha256').update(resetToken).digest('hex');
-    const row = db.queryOne('SELECT * FROM password_resets WHERE token_hash = ? AND is_used = 0', [tokenHash]);
+    const row = await db.queryOne('SELECT * FROM password_resets WHERE token_hash = ? AND is_used = ?', [
+      tokenHash,
+      db.bool(false),
+    ]);
 
     if (!row) {
       throw new Error('Invalid or expired password reset token.');
@@ -822,19 +796,18 @@ export class AuthService {
     const passwordHash = await bcrypt.hash(newPassword, 10);
     const nowIso = new Date().toISOString();
 
-    // 1. Update user password and clear lockout
-    db.run(
-      'UPDATE users SET password_hash = ?, failed_login_attempts = 0, lockout_until = NULL, updated_at = ? WHERE id = ?',
-      [passwordHash, nowIso, row.user_id]
-    );
+    await db.transaction(async (tx) => {
+      await tx.run(
+        'UPDATE users SET password_hash = ?, failed_login_attempts = 0, lockout_until = NULL, updated_at = ? WHERE id = ?',
+        [passwordHash, nowIso, row.user_id]
+      );
 
-    // 2. Mark reset token used
-    db.run('UPDATE password_resets SET is_used = 1 WHERE id = ?', [row.id]);
+      await tx.run('UPDATE password_resets SET is_used = ? WHERE id = ?', [db.bool(true), row.id]);
+    });
 
-    // 3. Invalidate all active sessions everywhere for security
-    this.logoutAll(row.user_id);
+    await this.logoutAll(row.user_id);
 
-    adminService.logAudit({
+    await adminService.logAudit({
       userId: row.user_id,
       action: 'PASSWORD_RESET_COMPLETED',
       resourceType: 'AUTH',
@@ -848,12 +821,12 @@ export class AuthService {
   // 6. Re-Authentication for Sensitive Operations
   // ---------------------------------------------------------------------------
   public async reauthenticate(userId: string, password: string): Promise<{ elevationToken: string }> {
-    const user = db.queryOne('SELECT * FROM users WHERE id = ?', [userId]);
+    const user = await db.queryOne('SELECT * FROM users WHERE id = ?', [userId]);
     if (!user) throw new Error('User not found');
 
     const isMatch = await bcrypt.compare(password, user.password_hash);
     if (!isMatch) {
-      adminService.logAudit({
+      await adminService.logAudit({
         userId: user.id,
         userEmail: user.email,
         userRole: user.role,
@@ -870,7 +843,7 @@ export class AuthService {
       { expiresIn: '5m' }
     );
 
-    adminService.logAudit({
+    await adminService.logAudit({
       userId: user.id,
       userEmail: user.email,
       userRole: user.role,
@@ -891,15 +864,15 @@ export class AuthService {
     }
   }
 
-  public verifyAccessToken(token: string): AuthTokenPayload | null {
+  public async verifyAccessToken(token: string): Promise<AuthTokenPayload | null> {
     try {
       const decoded = jwt.verify(token, config.jwt.secret) as AuthTokenPayload;
       if (decoded.sessionId) {
-        const sess = db.queryOne<{ is_revoked: number }>(
+        const sess = await db.queryOne<{ is_revoked: number | boolean }>(
           'SELECT is_revoked FROM refresh_tokens WHERE id = ?',
           [decoded.sessionId]
         );
-        if (sess && sess.is_revoked === 1) {
+        if (sess && Boolean(sess.is_revoked)) {
           return null;
         }
       }

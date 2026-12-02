@@ -1,5 +1,10 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
+import {
+  API_BASE_URL,
+  DEFAULT_TILE_ATTRIBUTION,
+  DEFAULT_TILE_LAYER_URL,
+} from '../config.js';
 
 interface LeafletMapPickerProps {
   latitude: number;
@@ -49,11 +54,20 @@ export const LeafletMapPicker: React.FC<LeafletMapPickerProps> = ({
         zoomControl: true,
       });
 
-      // CartoDB Dark Matter tiles (matching dark futuristic UI)
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-        attribution: '&copy; OpenStreetMap & CartoDB',
+      // OpenStreetMap tiles (no API key required; overridden by /api/proxy/maps-config if configured)
+      const tileLayer = L.tileLayer(DEFAULT_TILE_LAYER_URL, {
+        attribution: DEFAULT_TILE_ATTRIBUTION,
         maxZoom: 19,
       }).addTo(map);
+
+      fetch(`${API_BASE_URL}/api/proxy/maps-config`)
+        .then((res) => (res.ok ? res.json() : null))
+        .then((cfg) => {
+          if (cfg?.tileLayerUrl && cfg.tileLayerUrl !== DEFAULT_TILE_LAYER_URL) {
+            tileLayer.setUrl(cfg.tileLayerUrl);
+          }
+        })
+        .catch(() => undefined);
 
       const marker = L.marker([latitude, longitude], {
         icon: emergencyIcon,

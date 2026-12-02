@@ -18,7 +18,7 @@ export class DisasterService {
   constructor() {
     this.disasterAgent = new DisasterAgent(
       async (envelope) => eventBus.publish(envelope),
-      (eventType, handler) => eventBus.subscribe(eventType, handler)
+      (eventType, handler, options) => eventBus.subscribe(eventType, handler, options)
     );
 
     // Bind Database delegates
@@ -40,8 +40,8 @@ export class DisasterService {
 
   // --- DISASTER TEAMS DATA ACCESS ---
 
-  public getAllDisasterTeams(): DisasterTeam[] {
-    const rows = db.query('SELECT * FROM disaster_teams');
+  public async getAllDisasterTeams(): Promise<DisasterTeam[]> {
+    const rows = await db.query('SELECT * FROM disaster_teams');
     return rows.map((r: any) => ({
       id: r.id,
       teamCode: r.team_code,
@@ -49,8 +49,8 @@ export class DisasterService {
       name: r.name,
       headquarters: r.headquarters,
       baseLocation: {
-        latitude: r.base_latitude,
-        longitude: r.base_longitude,
+        latitude: Number(r.base_latitude),
+        longitude: Number(r.base_longitude),
       },
       memberCount: r.member_count,
       leaderName: r.leader_name,
@@ -68,73 +68,81 @@ export class DisasterService {
     }));
   }
 
-  public assignDisasterTeam(teamId: string, incidentId: string): boolean {
-    const existing = db.queryOne('SELECT id FROM incidents WHERE id = ?', [incidentId]);
-    const validIncidentId = existing ? incidentId : null;
+  public async assignDisasterTeam(teamId: string, incidentId: string): Promise<boolean> {
+    return db.transaction(async (tx) => {
+      const existing = await tx.queryOne('SELECT id FROM incidents WHERE id = ?', [incidentId]);
+      const validIncidentId = existing ? incidentId : null;
 
-    db.run(
-      `UPDATE disaster_teams
-       SET status = 'ASSIGNED', assigned_incident_id = ?, updated_at = CURRENT_TIMESTAMP
-       WHERE id = ?`,
-      [validIncidentId, teamId]
-    );
-
-    // Insert allocation record
-    if (validIncidentId) {
-      db.run(
-        `INSERT INTO allocations (id, incident_id, resource_kind, resource_id, agent_role, status, distance_km, estimated_arrival_minutes, notes)
-         VALUES (?, ?, 'DISASTER_TEAM', ?, 'DISASTER', 'DISPATCHED', 8.5, 18, 'Mobilized under Civil Protection Command')`,
-        [`alloc-disaster-${Date.now()}`, validIncidentId, teamId]
+      const res = await tx.run(
+        `UPDATE disaster_teams
+         SET status = 'ASSIGNED', assigned_incident_id = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [validIncidentId, teamId]
       );
-    }
 
-    return true;
+      if (res.changes === 0) return false;
+
+      if (validIncidentId) {
+        await tx.run(
+          `INSERT INTO allocations (id, incident_id, resource_kind, resource_id, agent_role, status, distance_km, estimated_arrival_minutes, notes)
+           VALUES (?, ?, 'DISASTER_TEAM', ?, 'DISASTER', 'DISPATCHED', 8.5, 18, 'Mobilized under Civil Protection Command')`,
+          [`alloc-disaster-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`, validIncidentId, teamId]
+        );
+      }
+
+      return true;
+    });
   }
 
   // --- SHELTERS DATA ACCESS ---
 
-  public getAllShelters(): Shelter[] {
-    const rows = db.query('SELECT * FROM shelters ORDER BY name ASC');
+  public async getAllShelters(): Promise<Shelter[]> {
+    const rows = await db.query('SELECT * FROM shelters ORDER BY name ASC');
     return rows.map((r: any) => ({
       id: r.id,
       name: r.name,
       code: r.code,
       address: r.address,
       location: {
-        latitude: r.latitude,
-        longitude: r.longitude,
+        latitude: Number(r.latitude),
+        longitude: Number(r.longitude),
       },
       capacity: r.capacity,
       currentOccupancy: r.current_occupancy,
       availableCapacity: r.available_capacity,
-      facilities: r.facilities ? JSON.parse(r.facilities) : [],
+      facilities: db.parseJson<string[]>(r.facilities, []),
       contactPhone: r.contact_phone,
-      isActive: r.is_active === 1,
+      isActive: Boolean(r.is_active),
       updatedAt: r.updated_at,
     }));
   }
 
-  public allocateShelterCapacity(shelterId: string, incidentId: string, count: number): boolean {
-    const shelter = db.queryOne('SELECT * FROM shelters WHERE id = ?', [shelterId]);
-    if (!shelter) return false;
+  public async allocateShelterCapacity(shelterId: string, _incidentId: string, count: number): Promise<boolean> {
+    return db.transaction(async (tx) => {
+      const selectSql = db.isPostgres()
+        ? 'SELECT * FROM shelters WHERE id = ? FOR UPDATE'
+        : 'SELECT * FROM shelters WHERE id = ?';
+      const shelter = await tx.queryOne(selectSql, [shelterId]);
+      if (!shelter) return false;
 
-    const newOccupancy = Math.min(shelter.capacity, shelter.current_occupancy + count);
-    const newAvailable = Math.max(0, shelter.capacity - newOccupancy);
+      const newOccupancy = Math.min(shelter.capacity, shelter.current_occupancy + count);
+      const newAvailable = Math.max(0, shelter.capacity - newOccupancy);
 
-    db.run(
-      `UPDATE shelters
-       SET current_occupancy = ?, available_capacity = ?, updated_at = CURRENT_TIMESTAMP
-       WHERE id = ?`,
-      [newOccupancy, newAvailable, shelterId]
-    );
+      await tx.run(
+        `UPDATE shelters
+         SET current_occupancy = ?, available_capacity = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [newOccupancy, newAvailable, shelterId]
+      );
 
-    return true;
+      return true;
+    });
   }
 
   // --- EVACUATION ZONES DATA ACCESS ---
 
-  public getActiveEvacuationZones(): EvacuationZone[] {
-    const rows = db.query(`
+  public async getActiveEvacuationZones(): Promise<EvacuationZone[]> {
+    const rows = await db.query(`
       SELECT ez.*, s.name as shelter_name
       FROM evacuation_zones ez
       LEFT JOIN shelters s ON ez.designated_shelter_id = s.id
@@ -145,10 +153,10 @@ export class DisasterService {
       id: r.id,
       incidentId: r.incident_id,
       name: r.name,
-      radiusMeters: r.radius_meters,
+      radiusMeters: Number(r.radius_meters),
       centerLocation: {
-        latitude: r.center_latitude,
-        longitude: r.center_longitude,
+        latitude: Number(r.center_latitude),
+        longitude: Number(r.center_longitude),
       },
       riskLevel: r.risk_level,
       designatedShelterId: r.designated_shelter_id,
@@ -159,11 +167,11 @@ export class DisasterService {
     }));
   }
 
-  public createEvacuationZone(zone: EvacuationZone): boolean {
-    const existingInc = db.queryOne('SELECT id FROM incidents WHERE id = ?', [zone.incidentId]);
+  public async createEvacuationZone(zone: EvacuationZone): Promise<boolean> {
+    const existingInc = await db.queryOne('SELECT id FROM incidents WHERE id = ?', [zone.incidentId]);
     const validIncidentId = existingInc ? zone.incidentId : null;
 
-    db.run(
+    await db.run(
       `INSERT INTO evacuation_zones (
         id, incident_id, name, radius_meters, center_latitude, center_longitude,
         risk_level, designated_shelter_id, safe_route_description, status, created_at
@@ -188,11 +196,13 @@ export class DisasterService {
 
   // --- AGENT ACTIVITY & EXPLAINABILITY LOGGING ---
 
-  public recordAgentLog(log: AgentLog): void {
-    const existingInc = log.incidentId ? db.queryOne('SELECT id FROM incidents WHERE id = ?', [log.incidentId]) : null;
+  public async recordAgentLog(log: AgentLog): Promise<void> {
+    const existingInc = log.incidentId
+      ? await db.queryOne('SELECT id FROM incidents WHERE id = ?', [log.incidentId])
+      : null;
     const validIncidentId = existingInc ? log.incidentId : null;
 
-    db.run(
+    await db.run(
       `INSERT INTO agent_logs (
         id, incident_id, agent_role, event_type, severity_level, summary,
         decision_reason, input_payload, output_payload, execution_duration_ms,
@@ -209,19 +219,19 @@ export class DisasterService {
         log.inputPayload ? JSON.stringify(log.inputPayload) : null,
         log.outputPayload ? JSON.stringify(log.outputPayload) : null,
         log.executionDurationMs || 0,
-        log.conflictResolved ? 1 : 0,
+        db.bool(Boolean(log.conflictResolved)),
         log.conflictResolutionDetails || null,
         log.timestamp || new Date().toISOString(),
       ]
     );
   }
 
-  public getAgentActivityLogs(filters?: {
+  public async getAgentActivityLogs(filters?: {
     agentRole?: string;
     incidentId?: string;
     conflictResolved?: boolean;
     limit?: number;
-  }): AgentLog[] {
+  }): Promise<AgentLog[]> {
     let sql = 'SELECT * FROM agent_logs WHERE 1=1';
     const params: any[] = [];
 
@@ -235,13 +245,13 @@ export class DisasterService {
     }
     if (filters?.conflictResolved !== undefined) {
       sql += ' AND conflict_resolved = ?';
-      params.push(filters.conflictResolved ? 1 : 0);
+      params.push(db.bool(filters.conflictResolved));
     }
 
     sql += ' ORDER BY created_at DESC LIMIT ?';
     params.push(filters?.limit || 50);
 
-    const rows = db.query(sql, params);
+    const rows = await db.query(sql, params);
     return rows.map((r: any) => ({
       id: r.id,
       incidentId: r.incident_id,
@@ -250,10 +260,10 @@ export class DisasterService {
       severityLevel: r.severity_level,
       summary: r.summary,
       decisionReason: r.decision_reason,
-      inputPayload: r.input_payload ? JSON.parse(r.input_payload) : undefined,
-      outputPayload: r.output_payload ? JSON.parse(r.output_payload) : undefined,
+      inputPayload: db.parseJson(r.input_payload, undefined),
+      outputPayload: db.parseJson(r.output_payload, undefined),
       executionDurationMs: r.execution_duration_ms,
-      conflictResolved: r.conflict_resolved === 1,
+      conflictResolved: Boolean(r.conflict_resolved),
       conflictResolutionDetails: r.conflict_resolution_details,
       timestamp: r.created_at,
     }));
@@ -269,8 +279,6 @@ export class DisasterService {
   ): Promise<ConflictResolutionRecord> {
     const startTime = Date.now();
 
-    // Priority Score Formula:
-    // (Severity * 20) + (ConfidenceScore * 0.5) + (isMassCasualty ? 30 : 0) + (timeWeight)
     const isMassCasualtyA = incidentA.severity === 5 || ['BUILDING_COLLAPSE', 'NATURAL_DISASTER'].includes(incidentA.type);
     const isMassCasualtyB = incidentB.severity === 5 || ['BUILDING_COLLAPSE', 'NATURAL_DISASTER'].includes(incidentB.type);
 
@@ -314,8 +322,7 @@ export class DisasterService {
       resolvedAt: new Date().toISOString(),
     };
 
-    // Log the conflict resolution
-    this.recordAgentLog({
+    await this.recordAgentLog({
       id: `log-conflict-${Date.now()}`,
       incidentId: winner.id,
       agentRole: 'MASTER',
@@ -338,7 +345,6 @@ export class DisasterService {
       timestamp: new Date().toISOString(),
     });
 
-    // Broadcast conflict resolution event
     await eventBus.publish({
       messageId: `msg-conflict-${Date.now()}`,
       correlationId: winner.id,
@@ -355,4 +361,3 @@ export class DisasterService {
 }
 
 export const disasterService = new DisasterService();
-

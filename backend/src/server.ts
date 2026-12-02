@@ -3,6 +3,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import { config } from './config/index.js';
 import { db } from './db/index.js';
+import { seedDatabase } from './db/seed.js';
 import { socketService } from './services/socketService.js';
 import { eventBus } from './services/eventBus.js';
 import { incidentService } from './services/incidentService.js';
@@ -50,10 +51,29 @@ import {
   verifyCaptcha,
 } from './middleware/rateLimitMiddleware.js';
 import { uploadService } from './services/uploadService.js';
-import { AgentClusterManager } from '@emergency/agents';
+import { PMC_PCMC_BOUNDARY_POLYGON } from '@emergency/shared';
 
 export function createApp() {
   const app = express();
+  app.set('trust proxy', 1);
+
+  const authCookieOptions = (maxAge?: number) => ({
+    httpOnly: true,
+    secure: config.env === 'production' || config.security.cookieSameSite === 'none',
+    sameSite: config.security.cookieSameSite,
+    path: '/',
+    ...(maxAge !== undefined ? { maxAge } : {}),
+  });
+
+  const setAuthCookies = (res: Response, accessToken: string, refreshToken: string) => {
+    res.cookie('accessToken', accessToken, authCookieOptions(15 * 60 * 1000));
+    res.cookie('refreshToken', refreshToken, authCookieOptions(7 * 24 * 60 * 60 * 1000));
+  };
+
+  const clearAuthCookies = (res: Response) => {
+    res.clearCookie('accessToken', authCookieOptions());
+    res.clearCookie('refreshToken', authCookieOptions());
+  };
 
   // Basic security and parsing middleware
   app.use(helmetMiddleware);
@@ -95,22 +115,26 @@ export function createApp() {
   });
 
   // Health check endpoint
-  app.get('/api/health', (_req: Request, res: Response) => {
+  app.get('/api/health', async (_req: Request, res: Response) => {
     try {
-      const hospitalCount = db.queryOne<{ count: number }>('SELECT count(*) as count FROM hospitals');
-      const incidentCount = db.queryOne<{ count: number }>('SELECT count(*) as count FROM incidents');
+      await db.healthCheck();
+      const [hospitalCount, incidentCount] = await Promise.all([
+        db.queryOne<{ count: number }>('SELECT count(*) as count FROM hospitals'),
+        db.queryOne<{ count: number }>('SELECT count(*) as count FROM incidents'),
+      ]);
       res.json({
         status: 'UP',
         timestamp: new Date().toISOString(),
         database: {
-          provider: config.db.provider,
+          provider: db.getProvider(),
           status: 'CONNECTED',
-          hospitalsConfigured: hospitalCount?.count || 0,
-          totalIncidents: incidentCount?.count || 0,
+          hospitalsConfigured: Number(hospitalCount?.count || 0),
+          totalIncidents: Number(incidentCount?.count || 0),
         },
         eventBus: {
-          type: config.eventBus.type,
-          status: 'ACTIVE',
+          type: eventBus.getMode(),
+          ready: eventBus.isReady(),
+          status: eventBus.isReady() ? 'ACTIVE' : 'CONNECTING',
         },
       });
     } catch (err: any) {
@@ -125,24 +149,41 @@ export function createApp() {
   app.get('/api/city-info', (_req: Request, res: Response) => {
     res.json({
       cityName: config.city.name,
+      coverageMode: config.city.coverageMode,
       center: {
         latitude: config.city.centerLat,
         longitude: config.city.centerLng,
       },
       radiusKm: config.city.radiusKm,
+      ...(config.city.coverageMode === 'PMC_PCMC'
+        ? { boundaryPolygon: PMC_PCMC_BOUNDARY_POLYGON }
+        : {}),
     });
   });
 
   // Resources overview endpoint
-  app.get('/api/resources/summary', (_req: Request, res: Response) => {
+  app.get('/api/resources/summary', async (_req: Request, res: Response) => {
     try {
-      const hospitals = db.query('SELECT id, name, code, latitude, longitude, available_beds, total_beds, available_ambulances, total_ambulances FROM hospitals WHERE is_active = 1');
-      const policeStations = db.query('SELECT id, name, code, latitude, longitude, available_units, total_units FROM police_stations');
-      const fireStations = db.query('SELECT id, name, code, latitude, longitude, available_trucks, total_trucks FROM fire_stations');
-      const disasterTeams = db.query('SELECT id, team_code, name, base_latitude, base_longitude, status FROM disaster_teams');
-      const ambulances = db.query('SELECT id, call_sign, hospital_id, type, status, latitude, longitude FROM ambulances');
-      const policeUnits = db.query('SELECT id, call_sign, station_id, type, status, latitude, longitude FROM police_units');
-      const fireTrucks = db.query('SELECT id, call_sign, station_id, type, status, latitude, longitude FROM fire_trucks');
+      const [
+        hospitals,
+        policeStations,
+        fireStations,
+        disasterTeams,
+        ambulances,
+        policeUnits,
+        fireTrucks,
+      ] = await Promise.all([
+        db.query(
+          'SELECT id, name, code, latitude, longitude, available_beds, total_beds, available_ambulances, total_ambulances FROM hospitals WHERE is_active = ?',
+          [db.bool(true)]
+        ),
+        db.query('SELECT id, name, code, latitude, longitude, available_units, total_units FROM police_stations'),
+        db.query('SELECT id, name, code, latitude, longitude, available_trucks, total_trucks FROM fire_stations'),
+        db.query('SELECT id, team_code, name, base_latitude, base_longitude, status FROM disaster_teams'),
+        db.query('SELECT id, call_sign, hospital_id, type, status, latitude, longitude FROM ambulances'),
+        db.query('SELECT id, call_sign, station_id, type, status, latitude, longitude FROM police_units'),
+        db.query('SELECT id, call_sign, station_id, type, status, latitude, longitude FROM fire_trucks'),
+      ]);
 
       res.json({
         summary: {
@@ -174,7 +215,7 @@ export function createApp() {
   // ==========================================
 
   // 1. Submit new incident report (Protected with Zod validation, SSRF checks, and CAPTCHA bot protection)
-  app.post('/api/incidents', validateBody(IncidentSubmissionSchema), async (req: Request, res: Response) => {
+  app.post('/api/incidents', optionalAuthenticateUser, validateBody(IncidentSubmissionSchema), async (req: Request, res: Response) => {
     try {
       const {
         type,
@@ -201,9 +242,12 @@ export function createApp() {
         }
       }
 
-      // SSRF Protection on evidence media URLs
+      // SSRF Protection on evidence media URLs (validated private /api/evidence paths allowed)
       if (mediaUrls && Array.isArray(mediaUrls)) {
         for (const url of mediaUrls) {
+          if (uploadService.isInternalEvidencePath(url)) {
+            continue;
+          }
           const check = validateSafeUrl(url);
           if (!check.valid) {
             return res.status(400).json({
@@ -232,7 +276,8 @@ export function createApp() {
           ipAddress: clientIp,
           userAgent: clientUserAgent,
           deviceId: reporter?.deviceId,
-          isRegisteredUser: reporter?.isRegisteredUser,
+          isRegisteredUser: Boolean(req.user?.userId || reporter?.isRegisteredUser),
+          userId: req.user?.userId || reporter?.userId,
         },
         mediaUrls: mediaUrls || [],
         audioUrl,
@@ -250,11 +295,19 @@ export function createApp() {
   });
 
   // 2. Get list of incidents (with optional status filter)
-  app.get('/api/incidents', (req: Request, res: Response) => {
+  app.get('/api/incidents', optionalAuthenticateUser, async (req: Request, res: Response) => {
     try {
       const status = req.query.status as string | undefined;
       const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 50;
-      const incidents = incidentService.getIncidents({ status, limit });
+      const mine = req.query.mine === 'true';
+      if (mine && !req.user?.userId) {
+        return res.status(401).json({ error: 'Authentication required to retrieve personal complaints' });
+      }
+      const incidents = await incidentService.getIncidents({
+        status,
+        limit,
+        reporterUserId: mine ? req.user!.userId : undefined,
+      });
       res.json({ incidents, count: incidents.length });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
@@ -262,9 +315,9 @@ export function createApp() {
   });
 
   // 3. Get suspicious incidents awaiting manual review (Admin only)
-  app.get('/api/incidents/review-queue', authenticateUser, requireAdmin, (_req: Request, res: Response) => {
+  app.get('/api/incidents/review-queue', authenticateUser, requireAdmin, async (_req: Request, res: Response) => {
     try {
-      const reviewQueue = incidentService.getReviewQueue();
+      const reviewQueue = await incidentService.getReviewQueue();
       res.json({
         reviewQueue,
         count: reviewQueue.length,
@@ -307,10 +360,10 @@ export function createApp() {
   });
 
   // 5. Get incident details by ID (including allocations and logs)
-  app.get('/api/incidents/:id', (req: Request, res: Response) => {
+  app.get('/api/incidents/:id', async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
-      const result = incidentService.getIncidentById(id);
+      const result = await incidentService.getIncidentById(id);
       if (!result.incident) {
         return res.status(404).json({ error: `Incident ${id} not found` });
       }
@@ -320,16 +373,23 @@ export function createApp() {
     }
   });
 
-  // 6. Secure Photo & Evidence upload endpoint (magic bytes, max 5MB, prohibited extension guards)
-  app.post('/api/incidents/upload', (req: Request, res: Response) => {
+  // 6. Secure Photo & Evidence upload endpoint (magic bytes, max 5MB, private GCS/local store)
+  app.post('/api/incidents/upload', async (req: Request, res: Response) => {
     try {
       const { fileName, fileType, base64 } = req.body;
-      if (!base64) {
+      if (!base64 || typeof base64 !== 'string') {
         return res.status(400).json({ error: 'No image or evidence payload provided' });
       }
 
       // Extract raw base64 data (handling data URL scheme if present)
       const cleanBase64 = base64.includes(';base64,') ? base64.split(';base64,')[1] : base64;
+      if (cleanBase64.length > 7_500_000) {
+        return res.status(400).json({
+          error: 'Encoded payload exceeds maximum 5MB file limit',
+          code: 'UPLOAD_VALIDATION_FAILED',
+        });
+      }
+
       const buffer = Buffer.from(cleanBase64, 'base64');
 
       const validation = uploadService.validateAndProcessUpload({
@@ -338,16 +398,24 @@ export function createApp() {
         declaredMimeType: fileType,
       });
 
-      if (!validation.valid) {
+      if (!validation.valid || !validation.sanitizedFileName || !validation.mimeType) {
         return res.status(400).json({
           error: validation.reason,
           code: 'UPLOAD_VALIDATION_FAILED',
         });
       }
 
-      const secureUrl = `https://cdn.aegis.gov/evidence/${validation.sanitizedFileName}`;
+      const stored = await uploadService.storeEvidenceBuffer({
+        sanitizedFileName: validation.sanitizedFileName,
+        buffer,
+        mimeType: validation.mimeType,
+        originalName: fileName,
+      });
+
       return res.json({
-        url: secureUrl,
+        url: stored.evidencePath,
+        objectKey: stored.objectKey,
+        storageProvider: stored.provider,
         fileName: validation.sanitizedFileName,
         fileType: validation.mimeType,
         sizeBytes: validation.sizeBytes,
@@ -356,6 +424,53 @@ export function createApp() {
       return res.status(500).json({ error: err.message });
     }
   });
+
+  // 6b. Authenticated Private Evidence Download (streams from private GCS bucket or local store)
+  app.get(
+    '/api/evidence/:fileName',
+    authenticateUser,
+    authorizeRoles(
+      'ADMIN',
+      'HOSPITAL_STAFF',
+      'POLICE_OPERATOR',
+      'FIRE_OPERATOR',
+      'DISASTER_COORDINATOR',
+      'RESPONDER'
+    ),
+    async (req: Request, res: Response) => {
+      try {
+        const rawFileName = String(req.params.fileName || '');
+        if (!uploadService.isValidEvidenceFileName(rawFileName)) {
+          return res.status(400).json({ error: 'Invalid evidence filename', code: 'INVALID_EVIDENCE_PATH' });
+        }
+
+        const result = await uploadService.getEvidenceStream(rawFileName);
+        if (!result.found || !result.stream) {
+          return res.status(404).json({ error: 'Evidence object not found' });
+        }
+
+        res.setHeader('Content-Type', result.contentType || 'application/octet-stream');
+        res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Disposition', `inline; filename="${rawFileName}"`);
+        if (result.sizeBytes !== undefined) {
+          res.setHeader('Content-Length', String(result.sizeBytes));
+        }
+
+        result.stream.on('error', (streamErr) => {
+          if (!res.headersSent) {
+            res.status(500).json({ error: streamErr.message });
+          } else {
+            res.destroy(streamErr);
+          }
+        });
+
+        result.stream.pipe(res);
+      } catch (err: any) {
+        return res.status(500).json({ error: err.message });
+      }
+    }
+  );
 
   // ==========================================
   // PHASE 9: AUTHENTICATION & SECURITY ENDPOINTS
@@ -388,22 +503,7 @@ export function createApp() {
         return res.status(200).json(result);
       }
 
-      // Set httpOnly, Secure, SameSite=Strict cookies for Web
-      res.cookie('accessToken', result.accessToken, {
-        httpOnly: true,
-        secure: config.env === 'production',
-        sameSite: 'strict',
-        path: '/',
-        maxAge: 15 * 60 * 1000, // 15 mins
-      });
-
-      res.cookie('refreshToken', result.refreshToken, {
-        httpOnly: true,
-        secure: config.env === 'production',
-        sameSite: 'strict',
-        path: '/',
-        maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-      });
+      setAuthCookies(res, result.accessToken, result.refreshToken);
 
       return res.json(result);
     } catch (err: any) {
@@ -434,21 +534,7 @@ export function createApp() {
         userAgent,
       });
 
-      res.cookie('accessToken', result.accessToken, {
-        httpOnly: true,
-        secure: config.env === 'production',
-        sameSite: 'strict',
-        path: '/',
-        maxAge: 15 * 60 * 1000,
-      });
-
-      res.cookie('refreshToken', result.refreshToken, {
-        httpOnly: true,
-        secure: config.env === 'production',
-        sameSite: 'strict',
-        path: '/',
-        maxAge: 7 * 24 * 60 * 60 * 1000,
-      });
+      setAuthCookies(res, result.accessToken, result.refreshToken);
 
       return res.json(result);
     } catch (err: any) {
@@ -478,21 +564,7 @@ export function createApp() {
         userAgent,
       });
 
-      res.cookie('accessToken', rotated.accessToken, {
-        httpOnly: true,
-        secure: config.env === 'production',
-        sameSite: 'strict',
-        path: '/',
-        maxAge: 15 * 60 * 1000,
-      });
-
-      res.cookie('refreshToken', rotated.refreshToken, {
-        httpOnly: true,
-        secure: config.env === 'production',
-        sameSite: 'strict',
-        path: '/',
-        maxAge: 7 * 24 * 60 * 60 * 1000,
-      });
+      setAuthCookies(res, rotated.accessToken, rotated.refreshToken);
 
       return res.json(rotated);
     } catch (err: any) {
@@ -501,25 +573,14 @@ export function createApp() {
   });
 
   // 4. Logout Current Session
-  app.post('/api/auth/logout', (req: Request, res: Response) => {
+  app.post('/api/auth/logout', async (req: Request, res: Response) => {
     try {
       const cookies = authService.parseCookies(req.headers.cookie);
       const token = cookies.refreshToken || req.body?.refreshToken || (req.headers['x-refresh-token'] as string);
 
-      authService.logout(token);
+      await authService.logout(token);
 
-      res.clearCookie('accessToken', {
-        httpOnly: true,
-        secure: config.env === 'production',
-        sameSite: 'strict',
-        path: '/',
-      });
-      res.clearCookie('refreshToken', {
-        httpOnly: true,
-        secure: config.env === 'production',
-        sameSite: 'strict',
-        path: '/',
-      });
+      clearAuthCookies(res);
 
       return res.json({ message: 'Logged out successfully' });
     } catch (err: any) {
@@ -528,22 +589,11 @@ export function createApp() {
   });
 
   // 5. Remote Logout Everywhere (Revoke All User Sessions)
-  app.post('/api/auth/logout-all', authenticateUser, (req: Request, res: Response) => {
+  app.post('/api/auth/logout-all', authenticateUser, async (req: Request, res: Response) => {
     try {
-      authService.logoutAll(req.user!.userId);
+      await authService.logoutAll(req.user!.userId);
 
-      res.clearCookie('accessToken', {
-        httpOnly: true,
-        secure: config.env === 'production',
-        sameSite: 'strict',
-        path: '/',
-      });
-      res.clearCookie('refreshToken', {
-        httpOnly: true,
-        secure: config.env === 'production',
-        sameSite: 'strict',
-        path: '/',
-      });
+      clearAuthCookies(res);
 
       return res.json({ message: 'All active sessions terminated across all devices' });
     } catch (err: any) {
@@ -552,9 +602,9 @@ export function createApp() {
   });
 
   // 6. Device Session List
-  app.get('/api/auth/sessions', authenticateUser, (req: Request, res: Response) => {
+  app.get('/api/auth/sessions', authenticateUser, async (req: Request, res: Response) => {
     try {
-      const sessions = authService.getUserSessions(req.user!.userId, req.user!.sessionId);
+      const sessions = await authService.getUserSessions(req.user!.userId, req.user!.sessionId);
       return res.json(sessions);
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -562,10 +612,10 @@ export function createApp() {
   });
 
   // 7. Revoke Specific Device Session
-  app.post('/api/auth/sessions/:sessionId/revoke', authenticateUser, (req: Request, res: Response) => {
+  app.post('/api/auth/sessions/:sessionId/revoke', authenticateUser, async (req: Request, res: Response) => {
     try {
       const { sessionId } = req.params;
-      const revoked = authService.revokeSession(sessionId, req.user!.userId);
+      const revoked = await authService.revokeSession(sessionId, req.user!.userId);
       if (!revoked) {
         return res.status(404).json({ error: 'Session not found or already revoked' });
       }
@@ -576,15 +626,15 @@ export function createApp() {
   });
 
   // 8. Get Current Authenticated Profile & Permissions
-  app.get('/api/auth/me', authenticateUser, (req: Request, res: Response) => {
+  app.get('/api/auth/me', authenticateUser, async (req: Request, res: Response) => {
     try {
-      const user = db.queryOne('SELECT * FROM users WHERE id = ?', [req.user!.userId]);
+      const user = await db.queryOne('SELECT * FROM users WHERE id = ?', [req.user!.userId]);
       if (!user) {
         return res.status(404).json({ error: 'User not found' });
       }
 
-      const rolePermissions = db.queryOne('SELECT permissions FROM roles WHERE name = ?', [user.role]);
-      const permissions = rolePermissions ? JSON.parse(rolePermissions.permissions || '{}') : {};
+      const rolePermissions = await db.queryOne('SELECT permissions FROM roles WHERE name = ?', [user.role]);
+      const permissions = db.parseJson(rolePermissions?.permissions, {});
 
       return res.json({
         user: {
@@ -720,9 +770,9 @@ export function createApp() {
   });
 
   // 2. List all hospitals with live capacity
-  app.get('/api/hospitals', (_req: Request, res: Response) => {
+  app.get('/api/hospitals', async (_req: Request, res: Response) => {
     try {
-      const hospitals = hospitalService.getAllHospitals();
+      const hospitals = await hospitalService.getAllHospitals();
       return res.json({ hospitals, count: hospitals.length });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -730,15 +780,17 @@ export function createApp() {
   });
 
   // 3. Get single hospital details
-  app.get('/api/hospitals/:id', (req: Request, res: Response) => {
+  app.get('/api/hospitals/:id', async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
-      const hospital = hospitalService.getHospitalById(id);
+      const hospital = await hospitalService.getHospitalById(id);
       if (!hospital) {
         return res.status(404).json({ error: `Hospital ${id} not found` });
       }
-      const ambulances = hospitalService.getAmbulancesByHospital(hospital.id);
-      const history = hospitalService.getBedHistory(hospital.id, 10);
+      const [ambulances, history] = await Promise.all([
+        hospitalService.getAmbulancesByHospital(hospital.id),
+        hospitalService.getBedHistory(hospital.id, 10),
+      ]);
 
       return res.json({
         hospital,
@@ -786,10 +838,10 @@ export function createApp() {
   });
 
   // 5. Get ambulances of a hospital
-  app.get('/api/hospitals/:id/ambulances', (req: Request, res: Response) => {
+  app.get('/api/hospitals/:id/ambulances', async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
-      const ambulances = hospitalService.getAmbulancesByHospital(id);
+      const ambulances = await hospitalService.getAmbulancesByHospital(id);
       return res.json({ ambulances, count: ambulances.length });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -801,9 +853,9 @@ export function createApp() {
   // ==========================================
 
   // 1. Get all police stations
-  app.get('/api/police/stations', (_req: Request, res: Response) => {
+  app.get('/api/police/stations', async (_req: Request, res: Response) => {
     try {
-      const stations = dispatchService.getAllPoliceStations();
+      const stations = await dispatchService.getAllPoliceStations();
       return res.json({ stations, count: stations.length });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -811,9 +863,9 @@ export function createApp() {
   });
 
   // 2. Get all police units
-  app.get('/api/police/units', (_req: Request, res: Response) => {
+  app.get('/api/police/units', async (_req: Request, res: Response) => {
     try {
-      const units = dispatchService.getAllPoliceUnits();
+      const units = await dispatchService.getAllPoliceUnits();
       return res.json({ units, count: units.length });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -821,9 +873,9 @@ export function createApp() {
   });
 
   // 3. Get all fire stations
-  app.get('/api/fire/stations', (_req: Request, res: Response) => {
+  app.get('/api/fire/stations', async (_req: Request, res: Response) => {
     try {
-      const stations = dispatchService.getAllFireStations();
+      const stations = await dispatchService.getAllFireStations();
       return res.json({ stations, count: stations.length });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -831,9 +883,9 @@ export function createApp() {
   });
 
   // 4. Get all fire trucks
-  app.get('/api/fire/trucks', (_req: Request, res: Response) => {
+  app.get('/api/fire/trucks', async (_req: Request, res: Response) => {
     try {
-      const trucks = dispatchService.getAllFireTrucks();
+      const trucks = await dispatchService.getAllFireTrucks();
       return res.json({ trucks, count: trucks.length });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -841,9 +893,9 @@ export function createApp() {
   });
 
   // 5. Get active multi-agency dispatch missions
-  app.get('/api/dispatch/active-missions', (_req: Request, res: Response) => {
+  app.get('/api/dispatch/active-missions', async (_req: Request, res: Response) => {
     try {
-      const missions = dispatchService.getActiveMissions();
+      const missions = await dispatchService.getActiveMissions();
       return res.json({ missions, count: missions.length });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -855,9 +907,9 @@ export function createApp() {
   // ============================================================================
 
   // 1. Get all disaster response battalions (NDRF / SDRF)
-  app.get('/api/disaster/teams', (_req: Request, res: Response) => {
+  app.get('/api/disaster/teams', async (_req: Request, res: Response) => {
     try {
-      const teams = disasterService.getAllDisasterTeams();
+      const teams = await disasterService.getAllDisasterTeams();
       return res.json({ teams, count: teams.length });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -872,7 +924,10 @@ export function createApp() {
         return res.status(400).json({ error: 'teamId and incidentId are required' });
       }
 
-      disasterService.assignDisasterTeam(teamId, incidentId);
+      const ok = await disasterService.assignDisasterTeam(teamId, incidentId);
+      if (!ok) {
+        return res.status(404).json({ error: `Disaster team ${teamId} not found` });
+      }
       return res.json({ message: `Disaster team ${teamId} assigned to incident ${incidentId}` });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -880,9 +935,9 @@ export function createApp() {
   });
 
   // 3. Get all emergency shelters
-  app.get('/api/disaster/shelters', (_req: Request, res: Response) => {
+  app.get('/api/disaster/shelters', async (_req: Request, res: Response) => {
     try {
-      const shelters = disasterService.getAllShelters();
+      const shelters = await disasterService.getAllShelters();
       return res.json({ shelters, count: shelters.length });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -890,13 +945,13 @@ export function createApp() {
   });
 
   // 4. Allocate evacuee slots in shelter
-  app.post('/api/disaster/shelters/:id/allocate', (req: Request, res: Response) => {
+  app.post('/api/disaster/shelters/:id/allocate', async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
       const { incidentId, evacueeCount } = req.body;
       const count = Number(evacueeCount) || 50;
 
-      const success = disasterService.allocateShelterCapacity(id, incidentId || 'manual-alloc', count);
+      const success = await disasterService.allocateShelterCapacity(id, incidentId || 'manual-alloc', count);
       if (!success) {
         return res.status(404).json({ error: `Shelter ${id} not found` });
       }
@@ -908,9 +963,9 @@ export function createApp() {
   });
 
   // 5. Get active evacuation perimeter zones
-  app.get('/api/disaster/evacuation-zones', (_req: Request, res: Response) => {
+  app.get('/api/disaster/evacuation-zones', async (_req: Request, res: Response) => {
     try {
-      const zones = disasterService.getActiveEvacuationZones();
+      const zones = await disasterService.getActiveEvacuationZones();
       return res.json({ zones, count: zones.length });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -918,7 +973,7 @@ export function createApp() {
   });
 
   // 6. Create evacuation zone
-  app.post('/api/disaster/evacuation-zones', (req: Request, res: Response) => {
+  app.post('/api/disaster/evacuation-zones', async (req: Request, res: Response) => {
     try {
       const {
         incidentId,
@@ -951,7 +1006,7 @@ export function createApp() {
         createdAt: new Date().toISOString(),
       };
 
-      disasterService.createEvacuationZone(zone);
+      await disasterService.createEvacuationZone(zone);
       return res.status(201).json({ message: 'Evacuation zone established', zone });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -968,14 +1023,16 @@ export function createApp() {
         });
       }
 
-      const incA = incidentService.getIncidentById(incidentAId);
-      const incB = incidentService.getIncidentById(incidentBId);
+      const [incA, incB] = await Promise.all([
+        incidentService.getIncidentById(incidentAId),
+        incidentService.getIncidentById(incidentBId),
+      ]);
 
-      if (!incA || !incB) {
+      if (!incA.incident || !incB.incident) {
         return res.status(404).json({ error: 'One or both incidents could not be found' });
       }
 
-      const record = await disasterService.resolveConflict(incA.incident!, incB.incident!, resourceKind, resourceId);
+      const record = await disasterService.resolveConflict(incA.incident, incB.incident, resourceKind, resourceId);
       return res.json({ message: 'Conflict resolved successfully', resolution: record });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -983,10 +1040,10 @@ export function createApp() {
   });
 
   // 8. Get explainability agent activity logs
-  app.get('/api/logs/agent-activity', (req: Request, res: Response) => {
+  app.get('/api/logs/agent-activity', async (req: Request, res: Response) => {
     try {
       const { agentRole, incidentId, conflictResolved, limit } = req.query;
-      const logs = disasterService.getAgentActivityLogs({
+      const logs = await disasterService.getAgentActivityLogs({
         agentRole: agentRole as string,
         incidentId: incidentId as string,
         conflictResolved: conflictResolved ? conflictResolved === 'true' : undefined,
@@ -1004,17 +1061,31 @@ export function createApp() {
   // ============================================================================
 
   // 1. Get full aggregated simulation state for live map visualization
-  app.get('/api/simulation/state', (_req: Request, res: Response) => {
+  app.get('/api/simulation/state', async (_req: Request, res: Response) => {
     try {
-      const incidents = incidentService.getIncidents({ limit: 100 }).filter((i) => i.status !== 'REJECTED');
-      const hospitals = hospitalService.getAllHospitals();
-      const policeStations = dispatchService.getAllPoliceStations();
-      const fireStations = dispatchService.getAllFireStations();
-      const disasterTeams = disasterService.getAllDisasterTeams();
-      const shelters = disasterService.getAllShelters();
-      const evacuationZones = disasterService.getActiveEvacuationZones();
-      const activeMissions = dispatchService.getActiveMissions();
-      const recentLogs = disasterService.getAgentActivityLogs({ limit: 20 });
+      const [
+        allIncidents,
+        hospitals,
+        policeStations,
+        fireStations,
+        disasterTeams,
+        shelters,
+        evacuationZones,
+        activeMissions,
+        recentLogs,
+      ] = await Promise.all([
+        incidentService.getIncidents({ limit: 100 }),
+        hospitalService.getAllHospitals(),
+        dispatchService.getAllPoliceStations(),
+        dispatchService.getAllFireStations(),
+        disasterService.getAllDisasterTeams(),
+        disasterService.getAllShelters(),
+        disasterService.getActiveEvacuationZones(),
+        dispatchService.getActiveMissions(),
+        disasterService.getAgentActivityLogs({ limit: 20 }),
+      ]);
+
+      const incidents = allIncidents.filter((i) => i.status !== 'REJECTED');
 
       return res.json({
         simulationTime: new Date().toISOString(),
@@ -1101,13 +1172,15 @@ export function createApp() {
   });
 
   // 3. Reset vehicle states and active missions
-  app.post('/api/simulation/reset', (_req: Request, res: Response) => {
+  app.post('/api/simulation/reset', async (_req: Request, res: Response) => {
     try {
-      db.run("UPDATE ambulances SET status = 'AVAILABLE', assigned_incident_id = NULL");
-      db.run("UPDATE police_units SET status = 'AVAILABLE', assigned_incident_id = NULL");
-      db.run("UPDATE fire_trucks SET status = 'AVAILABLE', assigned_incident_id = NULL");
-      db.run("UPDATE disaster_teams SET status = 'AVAILABLE', assigned_incident_id = NULL");
-      db.run("UPDATE incidents SET status = 'RESOLVED' WHERE tracking_number LIKE 'AEGIS-SIM%'");
+      await Promise.all([
+        db.run("UPDATE ambulances SET status = 'AVAILABLE', assigned_incident_id = NULL"),
+        db.run("UPDATE police_units SET status = 'AVAILABLE', assigned_incident_id = NULL"),
+        db.run("UPDATE fire_trucks SET status = 'AVAILABLE', assigned_incident_id = NULL"),
+        db.run("UPDATE disaster_teams SET status = 'AVAILABLE', assigned_incident_id = NULL"),
+        db.run("UPDATE incidents SET status = 'RESOLVED' WHERE tracking_number LIKE 'AEGIS-SIM%'"),
+      ]);
 
       return res.json({ message: 'Simulation fleet state reset successfully' });
     } catch (err: any) {
@@ -1139,10 +1212,10 @@ export function createApp() {
   });
 
   // 2. Get active assignment for responder (Requires Responder Ownership or Admin)
-  app.get('/api/responder/assignments/:unitId', authenticateUser, requireResponderOwnership, (req: Request, res: Response) => {
+  app.get('/api/responder/assignments/:unitId', authenticateUser, requireResponderOwnership, async (req: Request, res: Response) => {
     try {
       const { unitId } = req.params;
-      const assignment = responderService.getResponderAssignment(unitId);
+      const assignment = await responderService.getResponderAssignment(unitId);
       if (!assignment) {
         return res.json({ assignment: null, message: 'No active assignments for this unit.' });
       }
@@ -1206,9 +1279,9 @@ export function createApp() {
   app.use('/api/admin', authenticateUser, requireAdmin, requireIpAllowlist);
 
   // 1. Command Center Metrics & KPIs
-  app.get('/api/admin/metrics', (_req: Request, res: Response) => {
+  app.get('/api/admin/metrics', async (_req: Request, res: Response) => {
     try {
-      const metrics = adminService.getCommandCenterMetrics();
+      const metrics = await adminService.getCommandCenterMetrics();
       return res.json(metrics);
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -1225,22 +1298,22 @@ export function createApp() {
     }
   });
 
-  app.post('/api/admin/agents/:role/pause', (req: Request, res: Response) => {
+  app.post('/api/admin/agents/:role/pause', async (req: Request, res: Response) => {
     try {
       const role = req.params.role.toUpperCase() as any;
       const operator = req.body.operator || 'admin@aegis.gov';
-      const result = adminService.setAgentPauseState(role, true, operator);
+      const result = await adminService.setAgentPauseState(role, true, operator);
       return res.json({ message: `Agent ${role} has been PAUSED`, ...result });
     } catch (err: any) {
       return res.status(400).json({ error: err.message });
     }
   });
 
-  app.post('/api/admin/agents/:role/resume', (req: Request, res: Response) => {
+  app.post('/api/admin/agents/:role/resume', async (req: Request, res: Response) => {
     try {
       const role = req.params.role.toUpperCase() as any;
       const operator = req.body.operator || 'admin@aegis.gov';
-      const result = adminService.setAgentPauseState(role, false, operator);
+      const result = await adminService.setAgentPauseState(role, false, operator);
       return res.json({ message: `Agent ${role} has been RESUMED`, ...result });
     } catch (err: any) {
       return res.status(400).json({ error: err.message });
@@ -1248,10 +1321,10 @@ export function createApp() {
   });
 
   // 3. Incident Controls: Force Escalation & Duplicate Merging
-  app.post('/api/admin/incidents/:id/force-escalate', (req: Request, res: Response) => {
+  app.post('/api/admin/incidents/:id/force-escalate', async (req: Request, res: Response) => {
     try {
       const { notes, operator } = req.body;
-      const escalated = adminService.forceEscalateToDisaster(req.params.id, notes, operator);
+      const escalated = await adminService.forceEscalateToDisaster(req.params.id, notes, operator);
       if (!escalated) {
         return res.status(404).json({ error: `Incident ${req.params.id} not found` });
       }
@@ -1261,13 +1334,13 @@ export function createApp() {
     }
   });
 
-  app.post('/api/admin/incidents/:id/merge', (req: Request, res: Response) => {
+  app.post('/api/admin/incidents/:id/merge', async (req: Request, res: Response) => {
     try {
       const { targetIncidentId, operator } = req.body;
       if (!targetIncidentId) {
         return res.status(400).json({ error: 'targetIncidentId is required' });
       }
-      const merged = adminService.mergeDuplicateIncidents(req.params.id, targetIncidentId, operator);
+      const merged = await adminService.mergeDuplicateIncidents(req.params.id, targetIncidentId, operator);
       if (!merged) {
         return res.status(404).json({ error: 'Incident or target incident not found' });
       }
@@ -1278,13 +1351,13 @@ export function createApp() {
   });
 
   // 4. Allocation Override (Requires Re-Authentication)
-  app.post('/api/admin/allocations/:id/override', requireReauthentication, (req: Request, res: Response) => {
+  app.post('/api/admin/allocations/:id/override', requireReauthentication, async (req: Request, res: Response) => {
     try {
       const { action, newResourceId, newStatus, notes, operator } = req.body;
       if (!action || !['CANCEL', 'REASSIGN', 'UPDATE_STATUS'].includes(action)) {
         return res.status(400).json({ error: 'Valid action (CANCEL, REASSIGN, UPDATE_STATUS) is required' });
       }
-      const updated = adminService.overrideAllocation(
+      const updated = await adminService.overrideAllocation(
         req.params.id,
         action,
         { newResourceId, newStatus, notes },
@@ -1301,18 +1374,18 @@ export function createApp() {
 
   // 5. Resource Management CRUD
   // Hospitals
-  app.post('/api/admin/resources/hospitals', (req: Request, res: Response) => {
+  app.post('/api/admin/resources/hospitals', async (req: Request, res: Response) => {
     try {
-      const created = adminService.createHospital(req.body, req.body.operator);
+      const created = await adminService.createHospital(req.body, req.body.operator);
       return res.status(201).json(created);
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
   });
 
-  app.put('/api/admin/resources/hospitals/:id', (req: Request, res: Response) => {
+  app.put('/api/admin/resources/hospitals/:id', async (req: Request, res: Response) => {
     try {
-      const updated = adminService.updateHospital(req.params.id, req.body, req.body.operator);
+      const updated = await adminService.updateHospital(req.params.id, req.body, req.body.operator);
       if (!updated) return res.status(404).json({ error: 'Hospital not found' });
       return res.json(updated);
     } catch (err: any) {
@@ -1320,9 +1393,9 @@ export function createApp() {
     }
   });
 
-  app.delete('/api/admin/resources/hospitals/:id', (req: Request, res: Response) => {
+  app.delete('/api/admin/resources/hospitals/:id', async (req: Request, res: Response) => {
     try {
-      const ok = adminService.deleteHospital(req.params.id, (req.query.operator as string) || undefined);
+      const ok = await adminService.deleteHospital(req.params.id, (req.query.operator as string) || undefined);
       if (!ok) return res.status(404).json({ error: 'Hospital not found' });
       return res.json({ message: 'Hospital deactivated successfully' });
     } catch (err: any) {
@@ -1331,18 +1404,18 @@ export function createApp() {
   });
 
   // Police Stations & Units
-  app.post('/api/admin/resources/police-stations', (req: Request, res: Response) => {
+  app.post('/api/admin/resources/police-stations', async (req: Request, res: Response) => {
     try {
-      const created = adminService.createPoliceStation(req.body, req.body.operator);
+      const created = await adminService.createPoliceStation(req.body, req.body.operator);
       return res.status(201).json(created);
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
   });
 
-  app.post('/api/admin/resources/police-units', (req: Request, res: Response) => {
+  app.post('/api/admin/resources/police-units', async (req: Request, res: Response) => {
     try {
-      const created = adminService.createPoliceUnit(req.body, req.body.operator);
+      const created = await adminService.createPoliceUnit(req.body, req.body.operator);
       return res.status(201).json(created);
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -1350,18 +1423,18 @@ export function createApp() {
   });
 
   // Fire Stations & Apparatus
-  app.post('/api/admin/resources/fire-stations', (req: Request, res: Response) => {
+  app.post('/api/admin/resources/fire-stations', async (req: Request, res: Response) => {
     try {
-      const created = adminService.createFireStation(req.body, req.body.operator);
+      const created = await adminService.createFireStation(req.body, req.body.operator);
       return res.status(201).json(created);
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
   });
 
-  app.post('/api/admin/resources/fire-trucks', (req: Request, res: Response) => {
+  app.post('/api/admin/resources/fire-trucks', async (req: Request, res: Response) => {
     try {
-      const created = adminService.createFireTruck(req.body, req.body.operator);
+      const created = await adminService.createFireTruck(req.body, req.body.operator);
       return res.status(201).json(created);
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -1369,9 +1442,9 @@ export function createApp() {
   });
 
   // 6. User Management
-  app.get('/api/admin/users', (_req: Request, res: Response) => {
+  app.get('/api/admin/users', async (_req: Request, res: Response) => {
     try {
-      const users = adminService.getAllUsers();
+      const users = await adminService.getAllUsers();
       return res.json(users);
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -1391,9 +1464,9 @@ export function createApp() {
     }
   });
 
-  app.put('/api/admin/users/:id', (req: Request, res: Response) => {
+  app.put('/api/admin/users/:id', async (req: Request, res: Response) => {
     try {
-      const updated = adminService.updateUser(req.params.id, req.body, req.body.operator);
+      const updated = await adminService.updateUser(req.params.id, req.body, req.body.operator);
       if (!updated) return res.status(404).json({ error: 'User not found' });
       return res.json(updated);
     } catch (err: any) {
@@ -1413,9 +1486,9 @@ export function createApp() {
     }
   });
 
-  app.post('/api/admin/users/:id/force-logout', requireReauthentication, (req: Request, res: Response) => {
+  app.post('/api/admin/users/:id/force-logout', requireReauthentication, async (req: Request, res: Response) => {
     try {
-      const ok = adminService.forceUserLogout(req.params.id, req.body.operator);
+      const ok = await adminService.forceUserLogout(req.params.id, req.body.operator);
       if (!ok) return res.status(404).json({ error: 'User not found' });
       return res.json({ message: 'User session terminated' });
     } catch (err: any) {
@@ -1423,9 +1496,9 @@ export function createApp() {
     }
   });
 
-  app.delete('/api/admin/users/:id', requireReauthentication, (req: Request, res: Response) => {
+  app.delete('/api/admin/users/:id', requireReauthentication, async (req: Request, res: Response) => {
     try {
-      const ok = adminService.toggleUserActive(req.params.id, false, (req.query.operator as string) || undefined);
+      const ok = await adminService.toggleUserActive(req.params.id, false, (req.query.operator as string) || undefined);
       if (!ok) return res.status(404).json({ error: 'User not found' });
       return res.json({ message: 'User account deactivated' });
     } catch (err: any) {
@@ -1434,10 +1507,10 @@ export function createApp() {
   });
 
   // 7. Audit Logs & Agent Activity Search
-  app.get('/api/admin/audit-logs', (req: Request, res: Response) => {
+  app.get('/api/admin/audit-logs', async (req: Request, res: Response) => {
     try {
       const { search, action, userRole, status, limit, offset } = req.query;
-      const result = adminService.getAuditLogs({
+      const result = await adminService.getAuditLogs({
         search: search as string,
         action: action as string,
         userRole: userRole as string,
@@ -1451,9 +1524,9 @@ export function createApp() {
     }
   });
 
-  app.get('/api/admin/audit-logs/export', (_req: Request, res: Response) => {
+  app.get('/api/admin/audit-logs/export', async (_req: Request, res: Response) => {
     try {
-      const csv = adminService.exportAuditLogsCSV();
+      const csv = await adminService.exportAuditLogsCSV();
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', 'attachment; filename="aegis-audit-logs.csv"');
       return res.send(csv);
@@ -1463,10 +1536,10 @@ export function createApp() {
   });
 
   // 8. Reports & Aggregated Analytics
-  app.get('/api/admin/reports', (req: Request, res: Response) => {
+  app.get('/api/admin/reports', async (req: Request, res: Response) => {
     try {
       const timeframe = (req.query.timeframe as any) || 'daily';
-      const report = adminService.getAggregatedReport(timeframe);
+      const report = await adminService.getAggregatedReport(timeframe);
       return res.json(report);
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -1474,13 +1547,13 @@ export function createApp() {
   });
 
   // 9. Emergency Broadcast Alerts (Requires Re-Authentication & Zod Validation)
-  app.post('/api/admin/broadcasts', requireReauthentication, validateBody(BroadcastAlertSchema), (req: Request, res: Response) => {
+  app.post('/api/admin/broadcasts', requireReauthentication, validateBody(BroadcastAlertSchema), async (req: Request, res: Response) => {
     try {
       const { title, message, severity, targetArea, latitude, longitude, radiusMeters, operator } = req.body;
       if (!title || !message) {
         return res.status(400).json({ error: 'title and message are required' });
       }
-      const record = adminService.sendBroadcastAlert(
+      const record = await adminService.sendBroadcastAlert(
         { title, message, severity: severity || 'WARNING', targetArea, latitude, longitude, radiusMeters },
         operator
       );
@@ -1490,9 +1563,9 @@ export function createApp() {
     }
   });
 
-  app.get('/api/admin/broadcasts', (_req: Request, res: Response) => {
+  app.get('/api/admin/broadcasts', async (_req: Request, res: Response) => {
     try {
-      const broadcasts = adminService.getBroadcastAlerts();
+      const broadcasts = await adminService.getBroadcastAlerts();
       return res.json(broadcasts);
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -1500,9 +1573,9 @@ export function createApp() {
   });
 
   // 10. System Health & Infrastructure Diagnostics
-  app.get('/api/admin/system-health', (_req: Request, res: Response) => {
+  app.get('/api/admin/system-health', async (_req: Request, res: Response) => {
     try {
-      const health = adminService.getSystemHealth();
+      const health = await adminService.getSystemHealth();
       return res.json(health);
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -1607,31 +1680,57 @@ export function createApp() {
   return app;
 }
 
-export function startServer() {
+export async function startServer() {
   const app = createApp();
   const server = http.createServer(app);
 
-  socketService.init(server, config.corsOrigins);
+  if (process.env.AUTO_INIT_SCHEMA === 'true') {
+    await db.initializeSchema();
+    if (process.env.AUTO_SEED_IF_EMPTY === 'true') {
+      const rolesCount = await db.queryOne<{ count: number }>('SELECT count(*) as count FROM roles');
+      if (Number(rolesCount?.count || 0) === 0) {
+        console.log('[Backend] Database is empty; running initial seed...');
+        await seedDatabase();
+      }
+    }
+  } else {
+    await db.healthCheck();
+  }
 
-  // Initialize and run the 5-Agent Cluster concurrently
-  const agentCluster = new AgentClusterManager(
-    async (envelope) => eventBus.publish(envelope),
-    (eventType, handler) => eventBus.subscribe(eventType, handler)
-  );
+  await eventBus.ensureConnected();
+  await socketService.init(server, config.corsOrigins);
 
-  agentCluster.startAll().catch((err) => {
-    console.error('[AgentCluster] Startup error:', err);
-  });
+  const shutdown = async (signal: string) => {
+    console.log(`[Backend] Received ${signal}, shutting down gracefully...`);
+    await Promise.allSettled([
+      incidentService.getMasterAgent().stop(),
+      hospitalService.getHospitalAgent().stop(),
+      dispatchService.getPoliceAgent().stop(),
+      dispatchService.getFireAgent().stop(),
+      disasterService.getDisasterAgent().stop(),
+    ]);
+    await socketService.close().catch(() => undefined);
+    await eventBus.close().catch(() => undefined);
+    await db.close().catch(() => undefined);
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+
+  process.once('SIGTERM', () => void shutdown('SIGTERM'));
+  process.once('SIGINT', () => void shutdown('SIGINT'));
 
   server.listen(config.port, config.host, () => {
     console.log(`[Backend] Emergency Response API running at http://${config.host}:${config.port}`);
-    console.log(`[Backend] WebSocket server attached.`);
+    console.log(`[Backend] DB Provider: ${db.getProvider()} | EventBus: ${eventBus.getMode()} | Coverage: ${config.city.coverageMode}`);
   });
 
   return server;
 }
 
 // Start when executed directly
-if (process.argv[1] && process.argv[1].endsWith('server.ts')) {
-  startServer();
+if (process.argv[1] && (process.argv[1].endsWith('server.ts') || process.argv[1].endsWith('server.js'))) {
+  startServer().catch((err) => {
+    console.error('[Backend] Fatal startup failure:', err);
+    process.exit(1);
+  });
 }

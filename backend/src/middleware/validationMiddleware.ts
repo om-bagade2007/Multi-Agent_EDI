@@ -198,11 +198,29 @@ export const IncidentSubmissionSchema = z.object({
       userAgent: z.string().max(300).optional(),
       deviceId: z.string().max(100).optional(),
       isRegisteredUser: z.boolean().optional(),
+      userId: z.string().max(128).optional(),
     })
     .optional(),
-  mediaUrls: z.array(z.string().url().max(500)).max(5).optional(),
+  mediaUrls: z
+    .array(
+      z
+        .string()
+        .max(500)
+        .refine(
+          (val) =>
+            (/^\/api\/evidence\/[a-zA-Z0-9._-]+$/.test(val) && !val.includes('..')) ||
+            z.string().url().safeParse(val).success,
+          {
+            message: 'Media entry must be a valid URL or internal evidence path',
+          }
+        )
+    )
+    .max(5)
+    .optional(),
   audioUrl: z.string().url().max(500).optional(),
-  submittedVia: z.enum(['WEB_FORM', 'MOBILE_APP', 'OPERATOR_SOS', 'SMS_GATEWAY']).optional(),
+  submittedVia: z
+    .enum(['WEB_PORTAL', 'WEB_FORM', 'MOBILE_APP', 'OPERATOR_SOS', 'SMS_GATEWAY', 'EXTERNAL_API'])
+    .optional(),
   captchaToken: z.string().optional(),
 });
 

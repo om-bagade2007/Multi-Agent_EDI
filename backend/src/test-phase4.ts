@@ -62,7 +62,7 @@ async function runPhase4Tests() {
 
   // TEST 2: Police Agent Nearest Unit Selection & Route Geometry
   console.log('\n--- 2. Testing Nearest Police Unit Selection & Route Waypoints ---');
-  const allPoliceUnits = dispatchService.getAllPoliceUnits();
+  const allPoliceUnits = await dispatchService.getAllPoliceUnits();
   const matchedPolice = policeAgent.selectNearestUnits(
     allPoliceUnits,
     18.52043,
@@ -101,7 +101,7 @@ async function runPhase4Tests() {
 
   // TEST 4: Fire Agent Nearest Truck Selection & Travel ETA
   console.log('\n--- 4. Testing Nearest Fire Truck Selection & Apparatus Matching ---');
-  const allFireTrucks = dispatchService.getAllFireTrucks();
+  const allFireTrucks = await dispatchService.getAllFireTrucks();
   const matchedTrucks = fireAgent.selectNearestTrucks(
     allFireTrucks,
     18.5539,
@@ -164,7 +164,7 @@ async function runPhase4Tests() {
 
   // TEST 6: Fleet Database State Tracking & Active Missions
   console.log('\n--- 6. Testing Fleet State Transitions & Active CAD Missions ---');
-  const activeMissions = dispatchService.getActiveMissions();
+  const activeMissions = await dispatchService.getActiveMissions();
   assert(activeMissions.length > 0, 'Active CAD mission created and retrievable via dispatchService');
 
   const currentMission = activeMissions.find((m) => m.incident.id === multiAgencyIncident.id);
