@@ -175,7 +175,42 @@ class _ServerSettingsScreenState extends State<ServerSettingsScreen> {
           ),
           const SizedBox(height: 8),
           const Text(
-            'The backend must be running, and the phone must be able to reach the computer hosting it.',
+            'Use the live Render cloud backend or connect to a local computer on the same network.',
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              ActionChip(
+                avatar: const Icon(Icons.cloud_done_outlined, size: 16),
+                label: const Text('Live Cloud (Render)'),
+                onPressed: _loading || _checking
+                    ? null
+                    : () => setState(
+                          () => _urlController.text =
+                              'https://aegis-backend-s1fu.onrender.com',
+                        ),
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.phone_android, size: 16),
+                label: const Text('Emulator (10.0.2.2)'),
+                onPressed: _loading || _checking
+                    ? null
+                    : () => setState(
+                          () => _urlController.text = 'http://10.0.2.2:5000',
+                        ),
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.usb, size: 16),
+                label: const Text('USB (127.0.0.1)'),
+                onPressed: _loading || _checking
+                    ? null
+                    : () => setState(
+                          () => _urlController.text = 'http://127.0.0.1:5000',
+                        ),
+              ),
+            ],
           ),
           const SizedBox(height: 16),
           TextField(

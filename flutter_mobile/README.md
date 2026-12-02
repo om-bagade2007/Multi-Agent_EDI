@@ -8,9 +8,11 @@ This Flutter client is a citizens-only login and complaint-reporting mobile app 
 - Android Studio with Android SDK for Android builds, or Xcode on macOS for iOS builds
 - The Aegis backend running and reachable from the device
 
-## Run on an Android emulator
+## Run against Live Cloud or Android Emulator
 
-From the repository root:
+By default, the Flutter app connects to the live Render backend (`https://aegis-backend-s1fu.onrender.com`). You can switch between **Live Cloud (Render)**, **Emulator (10.0.2.2)**, and **USB (127.0.0.1)** anytime from the **Server** button on the Login screen or in the **Account** tab.
+
+To run against a local backend on an Android emulator from the repository root:
 
 ```powershell
 Set-Location flutter_mobile

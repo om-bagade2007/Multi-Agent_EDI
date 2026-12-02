@@ -1,25 +1,25 @@
-# Aegis Metropolis - Autonomous Multi-Agent Emergency Response System
+# Aegis Emergency Response System (Pune PMC + PCMC)
 
-> **A mission-critical, production-hardened platform for real-time emergency triage, autonomous multi-agency responder dispatch, live geospatial tracking, hospital bed orchestration, and civil defense coordination.**
+> **An autonomous multi-agent emergency response platform for real-time citizen triage, multi-agency responder dispatch, live geospatial tracking, hospital bed orchestration, and civil defense coordination.**
 
 ---
 
 ## 1. Monorepo Directory Structure
 
-The repository is organized into a modular, sorted monorepo structure:
-
 ```text
-edi 2/
+Multi-Agent_EDI/
 ├── admin/                      # Operations Command Center Web Portal (Vite + React)
 │   ├── src/
-│   │   ├── components/         # 8 Administrative command tabs & inspector modals
+│   │   ├── components/         # Administrative command tabs, 2FA login & inspector modals
 │   │   ├── services/           # Authenticated REST & WebSocket API clients
 │   │   └── App.tsx             # Root command center dashboard
+│   ├── vercel.json             # Vercel monorepo build & SPA routing config
 │   └── vite.config.ts          # Configured for Port 3001
 │
 ├── agents/                     # 5 Autonomous Emergency Coordination Agents
 │   └── src/
-│       ├── coordination/       # Agent cluster manager & inter-agent event bus
+│       ├── base/               # Shared BaseAgent lifecycle & bus subscriptions
+│       ├── coordination/       # Agent cluster manager & inter-agent orchestration
 │       ├── disaster/           # Civil Defense, Evacuation & NDRF/SDRF Battalion Agent
 │       ├── fire/               # Apparatus matching & Fire Response Agent
 │       ├── hospital/           # ICU/Bed Telemetry & Ambulance Triage Agent
@@ -28,56 +28,51 @@ edi 2/
 │
 ├── backend/                    # Core REST API & Realtime Gateway (Express + TypeScript)
 │   └── src/
-│       ├── config/             # Environment, port, and security configurations
-│       ├── controllers/        # Express route handlers
-│       ├── db/                 # Database connection & automated city seeders
+│       ├── config/             # Environment, port, Pune coverage & security configs
+│       ├── db/                 # Dual PostgreSQL/SQLite connector, schema.sql & seeders
 │       ├── middleware/         # Auth, RBAC, Rate Limiting, CSRF, SSRF, Zod validation
-│       ├── routes/             # REST endpoint definitions
 │       ├── scripts/            # Repository secret scanner & utility scripts
-│       ├── services/           # CAD mission tracking, dispatch, and upload pipelines
-│       ├── utils/              # Geospatial Haversine & routing calculations
-│       └── server.ts           # HTTP server, Socket.IO gateway, and security mounts
+│       ├── services/           # CAD mission tracking, dispatch, EventBus & GCS/local uploads
+│       ├── test-phase1..10.ts  # 10-phase automated verification suites
+│       ├── test-cloud-readiness.ts # PostgreSQL SQL translator, PMC+PCMC & concurrency tests
+│       └── server.ts           # HTTP server, Socket.IO gateway & security middleware mounts
 │
 ├── docs/                       # System Documentation & Reference Materials
-│   ├── ARCHITECTURE.md         # Comprehensive multi-agent architecture specification
-│   ├── SECURITY_AUDIT_REPORT.md# OWASP Top 10 web & mobile penetration testing audit
+│   ├── ARCHITECTURE.md         # Multi-agent architecture specification
+│   ├── SECURITY_AUDIT_REPORT.md# OWASP Top 10 web & mobile security audit
 │   ├── SECURITY_CHECKLIST.md   # Production deployment checklist & rotation playbook
-│   ├── emergency_response_system_master_prompt.md # Master project blueprint
 │   └── design-mockups/         # UI prototype reference screens & mockups
-│       ├── aegis_911_citizen_sos_quick_dispatch/
-│       ├── apex_mission_dispatch/
-│       ├── emergency_command_center_live_dispatch_map/
-│       ├── incident_report_evidence_submission/
-│       ├── live_ai_dispatch_responder_tracking/
-│       └── nearby_hospitals_live_bed_tracker/
 │
-├── frontend/                   # Citizen Emergency Web Portal (Vite + React + Leaflet)
+├── flutter_mobile/             # Citizen-Only Flutter Mobile App (Login, SOS, Complaint Tracking)
+│   ├── lib/                    # Citizen login, sample templates, SOS form & Server settings
+│   ├── test/                   # Flutter API client & widget tests
+│   ├── android/                # Flutter Android host project
+│   └── ios/                    # Flutter iOS host project
+│
+├── frontend/                   # Citizen Emergency Web Portal (Vite + React + Leaflet/OSM)
 │   ├── src/
 │   │   ├── components/         # Live Simulation Map, SOS Form, Bed Tracker, CAD HUD
+│   │   ├── config.ts           # API/WS URLs & OpenStreetMap tile configuration
 │   │   └── App.tsx             # Single-page citizen emergency application
+│   ├── vercel.json             # Vercel monorepo build & SPA routing config
 │   └── vite.config.ts          # Configured for Port 3000
 │
-├── mobile/                     # Existing Citizen SOS & Responder app (React Native / Expo)
-│   ├── src/
-│   │   ├── screens/            # Citizen One-Tap SOS, Responder HUD, Milestone Progress
-│   │   └── services/           # Offline SQLite queue, SMS fallback, Keystore storage
-│   └── android/app/            # ProGuard/R8 obfuscation & security rules
-├── flutter_mobile/             # Flutter citizen and responder mobile app
-│   ├── lib/                    # Flutter UI, API client, and device location
-│   └── android/                # Flutter Android host project (required for Android builds)
+├── mobile/                     # Legacy Citizen SOS & Responder App (React Native / Expo)
+│   └── src/                    # Offline queue & SMS utilities (shared with Phase 7 tests)
 │
 ├── shared/                     # Shared Monorepo Library (Zero external dependencies)
 │   └── src/
-│       ├── constants/          # City boundaries, speed limits, vehicle types
-│       ├── models/             # Shared TypeScript entity models
-│       └── types/              # Event bus envelopes & Zod validation schemas
+│       ├── constants.ts        # Pune (PMC + PCMC) boundary polygon & thresholds
+│       ├── protocol/           # Inter-agent event bus message envelopes
+│       ├── types/              # Core TypeScript domain models & interfaces
+│       └── utils/geo.ts        # Haversine, bearing, ETA & point-in-polygon utilities
 │
-├── .env                        # Active local environment variables
+├── Dockerfile                  # Multi-stage Docker build for backend deployment
+├── render.yaml                 # Render Blueprint for cloud backend + Neon PostgreSQL
 ├── .env.example                # Canonical template for environment variables
-├── .gitignore                  # Git ignore rules for node_modules, logs, and secrets
+├── .gitignore                  # Git ignore rules for node_modules, logs, DBs & secrets
 ├── package.json                # Monorepo workspaces & test runner scripts
-├── package-lock.json           # Monorepo lockfile
-└── README.md                   # Project overview, directory guide, and quickstart
+└── README.md                   # Project overview, hosting guide & quickstart
 ```
 
 ---
@@ -89,15 +84,15 @@ edi 2/
 | **Citizen Emergency Web Portal** | `3000` | [http://localhost:3000](http://localhost:3000) | Live Simulation Map, Citizen SOS form, Hospital Bed tracker, Tactical CAD HUD |
 | **Operations Command Center** | `3001` | [http://localhost:3001](http://localhost:3001) | Full-screen administrator portal, 5-Agent controls, User management, Audit logs |
 | **Backend REST & WebSocket API** | `5000` | [http://localhost:5000/api/health](http://localhost:5000/api/health) | Realtime event bus, 5-agent coordinator engine, API proxies, and security middleware |
-| **Existing Mobile App (Expo)** | `8081` | Metro Bundler | Existing React Native client |
-| **Flutter Mobile App** | N/A | Android/iOS app | Flutter citizen SOS, incident, hospital, and responder client |
+| **Flutter Citizen Mobile App** | N/A | Android / iOS | Citizen-only SOS & complaint tracking app (`flutter_mobile/`) |
+| **Legacy Mobile App (Expo)** | `8081` | Metro Bundler | Legacy React Native client (`mobile/`) |
 
 ---
 
-## 3. Quickstart Guide
+## 3. Local Quickstart Guide
 
 ### Prerequisites
-- **Node.js**: v18.0.0 or higher
+- **Node.js**: v20.0.0 or higher (built-in `node:sqlite` supported)
 - **npm**: v9.0.0 or higher
 
 ### Step 1: Install Dependencies & Initialize Database
@@ -105,14 +100,11 @@ edi 2/
 # 1. Install dependencies across all monorepo workspaces:
 npm install
 
-# 2. Seed database with Aegis Metropolis sample city, facilities, fleet, and test users:
+# 2. Seed local SQLite database with sample facilities, fleet, and test users:
 npm run seed
 ```
 
-### Step 2: Start All Applications
-
-You can start the background services independently in separate terminal windows:
-
+### Step 2: Start Local Services
 ```bash
 # Terminal 1: Backend API & 5 Autonomous Agents
 npm run dev:backend
@@ -122,53 +114,55 @@ npm run dev:frontend
 
 # Terminal 3: Operations Command Center (Admin Portal)
 npm run dev:admin
-
-# Terminal 4: Citizen & Responder Mobile App (Optional)
-cd mobile
-npm start
 ```
 
-### Flutter Mobile App
+### Flutter Citizen App (`flutter_mobile/`)
+The Flutter app connects by default to the live Render cloud backend (`https://aegis-backend-s1fu.onrender.com`). You can switch between **Live Cloud (Render)**, **Emulator (`10.0.2.2`)**, and **USB (`127.0.0.1`)** directly from the **Server** screen.
 
-The Flutter client lives alongside the existing Expo client and uses the same backend. Install Flutter and Android Studio/Android SDK, then from the repository root run:
-
-```bash
+To run against a local backend on an Android emulator:
+```powershell
 cd flutter_mobile
 flutter pub get
 flutter run --dart-define=API_BASE_URL=http://10.0.2.2:5000
 ```
 
-`10.0.2.2` reaches the host computer from an Android emulator. On a physical device, open the app's **Server** tab to set and test the backend address. For USB, run `adb reverse tcp:5000 tcp:5000` and use `http://127.0.0.1:5000`; over Wi-Fi, use the computer's LAN IP (for example `http://192.168.1.20:5000`) and ensure the phone can reach the backend. Use an HTTPS API URL for release builds. The app requests foreground location permission before submitting an incident; calls and SMS open the phone's dialer or message composer for the user to confirm.
-
 ### Admin Portal Sign-In
-
-The admin portal requires an administrator account and two-factor authentication. On first sign-in, if the account has not enrolled TOTP yet, the portal displays a setup key to add to an authenticator app; enter the generated 6-digit code to finish signing in and enable 2FA.
+The admin portal requires an administrator account and RFC 6238 TOTP two-factor authentication. On first sign-in, if TOTP is not yet enrolled, the portal displays a setup key to add to an authenticator app; enter the generated 6-digit code to complete sign-in.
 
 ---
 
-## 4. Test Credentials
+## 4. Cloud Hosting Architecture (Render + Neon + Vercel)
 
-The database is pre-seeded with role-based accounts:
+- **Backend API & Socket.IO (`render.yaml` / `Dockerfile`):** Deployed on Render (`https://aegis-backend-s1fu.onrender.com`) using `DB_PROVIDER=postgres`, `DB_SSL=true`, `AUTO_INIT_SCHEMA=true`, `AUTO_SEED_IF_EMPTY=true`, and `COOKIE_SAME_SITE=none`.
+- **Database:** Managed PostgreSQL + PostGIS on Neon (`DATABASE_URL`).
+- **Web Portals (`frontend/vercel.json`, `admin/vercel.json`):** Deploy both Vite apps as separate Vercel projects from branch `aegis-emergency-app` with `VITE_API_URL` and `VITE_WS_URL` set to `https://aegis-backend-s1fu.onrender.com`, then list both Vercel origins in Render's `CORS_ORIGIN`.
 
-| Role | Username / Email | Password | Access Level |
+---
+
+## 5. Seeded Test Credentials
+
+> **Note:** Seeded city facility records in `backend/src/db/seedData.json` are sample simulation data for the `Pune (PMC + PCMC)` coverage region. Replace with verified authorized local datasets before real-world emergency operations.
+
+| Role | Email | Password | Access Level |
 | :--- | :--- | :--- | :--- |
-| **Admin / Dispatcher** | `admin@aegis.gov` | `emergency123` | Full administrative control, 5-agent controls, broadcast authorization |
-| **Hospital Staff** | `staff.central@hospital.aegis.gov` | `emergency123` | Central General Hospital bed management & triage telemetry |
+| **Citizen (Flutter / Web)** | `citizen.user@aegis.gov` | `emergency123` | Citizen login, complaint/SOS filing & status tracking |
+| **Admin / Dispatcher** | `admin@aegis.gov` | `emergency123` | Full administrative control (requires TOTP 2FA) |
+| **Hospital Staff** | `staff.central@hospital.aegis.gov` | `emergency123` | Hospital bed management & triage telemetry |
 | **Police Responder** | `patrol11@police.aegis.gov` | `emergency123` | Call Sign `PATROL-11` (Rapid Response Unit) |
 | **Fire Responder** | `tender01@fire.aegis.gov` | `emergency123` | Call Sign `TENDER-01` (Heavy Pumper Engine) |
-| **Disaster Battalion** | `ndrf05@disaster.aegis.gov` | `emergency123` | Battalion `NDRF-BAT-05` (5th National Disaster Response Battalion) |
+| **Disaster Battalion** | `ndrf05@disaster.aegis.gov` | `emergency123` | Battalion `NDRF-BAT-05` |
 
 ---
 
-## 5. Automated Verification & Regression Testing
+## 6. Automated Verification & Regression Testing
 
-The system includes a 10-phase automated test suite with **327 automated tests passing with a 100% success rate**:
+The system includes a 10-phase regression suite (**340 tests**) plus cloud-readiness & concurrency checks:
 
 ```bash
-# Run all 327 regression tests across all 10 phases:
+# Run all 10 phase suites + cloud readiness suite:
 npm run test:all
 
-# Run individual phase test suites:
+# Run individual test suites:
 npm run test:phase1    # Phase 1: Models, Monorepo Setup, Event Bus (23 tests)
 npm run test:phase2    # Phase 2: Ingestion & Master Coordinator (19 tests)
 npm run test:phase3    # Phase 3: Hospital Agent & Bed Management (24 tests)
@@ -177,18 +171,25 @@ npm run test:phase5    # Phase 5: Disaster Protocol & Conflict Resolution (26 te
 npm run test:phase6    # Phase 6: Live Map & Vehicle Telemetry (25 tests)
 npm run test:phase7    # Phase 7: Mobile App, SOS & SMS Fallback (25 tests)
 npm run test:phase8    # Phase 8: Command Center Portal & Controls (25 tests)
-npm run test:phase9    # Phase 9: Auth, RBAC, TOTP 2FA & Token Rotation (71 tests)
-npm run test:phase10   # Phase 10: Security Hardening, SSRF, Proxies & Audit (61 tests)
+npm run test:phase9    # Phase 9: Auth, RBAC, TOTP 2FA & Token Rotation (75 tests)
+npm run test:phase10   # Phase 10: Security Hardening, SSRF, Proxies & Audit (70 tests)
+npm run test:cloud     # Cloud-Readiness: SQL Translator, Schema, PMC+PCMC & Concurrency
 
 # Run automated repository secret scanner:
 npm run scan:secrets   # Scans all files: 0 exposed secrets
 ```
 
+For Flutter tests:
+```powershell
+cd flutter_mobile
+flutter analyze
+flutter test
+```
+
 ---
 
-## 6. Detailed Documentation
+## 7. Detailed Documentation
 
-- [**System Architecture Specification**](docs/ARCHITECTURE.md): Full breakdown of the 5-agent autonomous protocol, finite state machines, and data schemas.
-- [**Security Audit & Penetration Testing Report**](docs/SECURITY_AUDIT_REPORT.md): In-depth OWASP Top 10 (Web) and OWASP Mobile Top 10 compliance audit.
-- [**Production Security Checklist & Operations Runbook**](docs/SECURITY_CHECKLIST.md): Zero-downtime key rotation playbook, pre-deployment checklist, and incident response protocols.
-
+- [**System Architecture Specification**](docs/ARCHITECTURE.md): Breakdown of the 5-agent autonomous protocol, finite state machines, and data schemas.
+- [**Security Audit & Penetration Testing Report**](docs/SECURITY_AUDIT_REPORT.md): OWASP Top 10 (Web) and OWASP Mobile Top 10 audit.
+- [**Production Security Checklist & Operations Runbook**](docs/SECURITY_CHECKLIST.md): Key rotation playbook, pre-deployment checklist, and incident response protocols.
