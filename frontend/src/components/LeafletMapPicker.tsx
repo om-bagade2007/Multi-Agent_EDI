@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import {
-  API_BASE_URL,
+  buildApiUrl,
   DEFAULT_TILE_ATTRIBUTION,
   DEFAULT_TILE_LAYER_URL,
 } from '../config.js';
@@ -60,7 +60,7 @@ export const LeafletMapPicker: React.FC<LeafletMapPickerProps> = ({
         maxZoom: 19,
       }).addTo(map);
 
-      fetch(`${API_BASE_URL}/api/proxy/maps-config`)
+      fetch(buildApiUrl('/api/proxy/maps-config'))
         .then((res) => (res.ok ? res.json() : null))
         .then((cfg) => {
           if (cfg?.tileLayerUrl && cfg.tileLayerUrl !== DEFAULT_TILE_LAYER_URL) {

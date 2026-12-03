@@ -39,6 +39,8 @@ services:
         generateValue: true
       - key: CORS_ORIGIN
         sync: false
+      - key: ALLOW_VERCEL_ORIGINS
+        value: "true"
       - key: ADMIN_IP_ALLOWLIST
         value: "*"
       - key: CAPTCHA_ENABLED

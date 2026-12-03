@@ -27,10 +27,12 @@ export default function App() {
   const [pendingReviewCount, setPendingReviewCount] = useState(0);
 
   const fetchReviewCount = () => {
-    fetch(buildApiUrl('/api/incidents/review-queue'))
-      .then((res) => res.json())
+    fetch(buildApiUrl('/api/incidents?status=SUSPICIOUS&limit=50'))
+      .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        setPendingReviewCount(data.count || 0);
+        if (data) {
+          setPendingReviewCount(data.count || data.incidents?.length || 0);
+        }
       })
       .catch(() => {});
   };

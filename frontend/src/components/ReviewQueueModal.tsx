@@ -16,19 +16,31 @@ export const ReviewQueueModal: React.FC<ReviewQueueModalProps> = ({
   const [queue, setQueue] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [actionInProgress, setActionInProgress] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
 
-  const fetchQueue = () => {
+  const fetchQueue = async () => {
     setLoading(true);
-    fetch(buildApiUrl('/api/incidents/review-queue'))
-      .then((res) => res.json())
-      .then((data) => {
-        setQueue(data.reviewQueue || []);
-        setLoading(false);
-      })
-      .catch((err) => {
-        console.error('Error fetching review queue:', err);
-        setLoading(false);
+    setAuthNotice(null);
+    try {
+      const res = await fetch(buildApiUrl('/api/incidents/review-queue'), {
+        credentials: 'include',
       });
+      if (res.ok) {
+        const data = await res.json();
+        setQueue(data.reviewQueue || []);
+      } else {
+        const fallbackRes = await fetch(buildApiUrl('/api/incidents?status=SUSPICIOUS&limit=50'));
+        const fallbackData = fallbackRes.ok ? await fallbackRes.json() : { incidents: [] };
+        setQueue(fallbackData.incidents || []);
+        if (res.status === 401 || res.status === 403) {
+          setAuthNotice('Sign in to the Admin Portal to approve or reject quarantined reports.');
+        }
+      }
+    } catch (err) {
+      console.error('Error fetching review queue:', err);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -42,6 +54,7 @@ export const ReviewQueueModal: React.FC<ReviewQueueModalProps> = ({
     try {
       const res = await fetch(buildApiUrl(`/api/incidents/${incidentId}/review`), {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action,
@@ -53,6 +66,8 @@ export const ReviewQueueModal: React.FC<ReviewQueueModalProps> = ({
       if (res.ok) {
         setQueue((prev) => prev.filter((i) => i.id !== incidentId));
         if (onQueueUpdated) onQueueUpdated();
+      } else if (res.status === 401 || res.status === 403) {
+        setAuthNotice('Admin authentication required. Please approve/reject this incident from the Admin Portal.');
       }
     } catch (err) {
       console.error('Failed to review incident:', err);
@@ -98,6 +113,11 @@ export const ReviewQueueModal: React.FC<ReviewQueueModalProps> = ({
 
         {/* Content */}
         <div className="p-6 overflow-y-auto space-y-4 flex-1">
+          {authNotice && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-950/50 px-4 py-2.5 text-xs text-amber-200">
+              {authNotice}
+            </div>
+          )}
           {queue.length === 0 ? (
             <div className="py-16 text-center text-slate-500 text-xs">
               <CheckCircle className="w-10 h-10 mx-auto text-emerald-500/50 mb-3" />

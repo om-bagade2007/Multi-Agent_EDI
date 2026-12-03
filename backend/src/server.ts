@@ -1,7 +1,7 @@
 import http from 'http';
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
-import { config } from './config/index.js';
+import { config, isOriginAllowed } from './config/index.js';
 import { db } from './db/index.js';
 import { seedDatabase } from './db/seed.js';
 import { socketService } from './services/socketService.js';
@@ -79,7 +79,14 @@ export function createApp() {
   app.use(helmetMiddleware);
   app.use(customSecurityHeaders);
   app.use(httpsEnforcementMiddleware);
-  app.use(cors({ origin: config.corsOrigins, credentials: true }));
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        callback(null, !origin || isOriginAllowed(origin));
+      },
+      credentials: true,
+    })
+  );
   app.use(csrfProtectionMiddleware);
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true }));

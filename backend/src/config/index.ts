@@ -9,14 +9,42 @@ const __dirname = path.dirname(__filename);
 dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
 dotenv.config();
 
+const corsOrigins = (process.env.CORS_ORIGIN || 'http://localhost:3000,http://localhost:3001')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+const allowVercelOrigins = process.env.ALLOW_VERCEL_ORIGINS === 'true';
+
+export function isOriginAllowed(origin?: string): boolean {
+  if (!origin) return false;
+  const normalized = origin.trim().toLowerCase();
+  if (
+    corsOrigins.some((allowed) => {
+      const target = allowed.toLowerCase();
+      if (target === '*') return true;
+      if (target === normalized) return true;
+      if (target.startsWith('https://*.')) {
+        const suffix = target.slice('https://*'.length);
+        return normalized.startsWith('https://') && normalized.endsWith(suffix) && !normalized.slice(8).includes('/');
+      }
+      return false;
+    })
+  ) {
+    return true;
+  }
+  if (allowVercelOrigins && /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.vercel\.app$/.test(normalized)) {
+    return true;
+  }
+  return false;
+}
+
 export const config = {
   env: process.env.NODE_ENV || 'development',
   port: parseInt(process.env.PORT || '5000', 10),
   host: process.env.HOST || '0.0.0.0',
-  corsOrigins: (process.env.CORS_ORIGIN || 'http://localhost:3000,http://localhost:3001')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean),
+  corsOrigins,
+  allowVercelOrigins,
 
   db: {
     provider: (process.env.DB_PROVIDER || 'sqlite') as 'postgres' | 'sqlite',

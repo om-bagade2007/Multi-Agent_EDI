@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import helmet from 'helmet';
-import { config } from '../config/index.js';
+import { config, isOriginAllowed } from '../config/index.js';
 
 /**
  * Configure Helmet with strict Content Security Policy & Security Headers
@@ -106,10 +106,7 @@ export function csrfProtectionMiddleware(req: Request, res: Response, next: Next
 
   // If request contains an origin header, verify against configured CORS origins
   if (origin) {
-    const isAllowed = config.corsOrigins.some(
-      (allowed) => allowed === '*' || allowed.toLowerCase() === origin.toLowerCase()
-    );
-    if (!isAllowed) {
+    if (!isOriginAllowed(origin)) {
       res.status(403).json({
         error: 'Forbidden: Cross-Site Request Forgery (CSRF) validation failed. Origin not permitted.',
         code: 'CSRF_ORIGIN_INVALID',
@@ -124,10 +121,7 @@ export function csrfProtectionMiddleware(req: Request, res: Response, next: Next
     try {
       const parsedReferer = new URL(referer);
       const refererOrigin = parsedReferer.origin;
-      const isAllowed = config.corsOrigins.some(
-        (allowed) => allowed === '*' || allowed.toLowerCase() === refererOrigin.toLowerCase()
-      );
-      if (!isAllowed) {
+      if (!isOriginAllowed(refererOrigin)) {
         res.status(403).json({
           error: 'Forbidden: Cross-Site Request Forgery (CSRF) validation failed. Referer not permitted.',
           code: 'CSRF_REFERER_INVALID',

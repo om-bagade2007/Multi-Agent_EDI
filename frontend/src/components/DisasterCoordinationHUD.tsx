@@ -61,11 +61,15 @@ export const DisasterCoordinationHUD: React.FC = () => {
       withCredentials: true,
     });
 
-    socket.on('incident:allocated', () => {
+    socket.on('RESOURCE_ALLOCATED', () => {
       fetchDisasterTelemetry();
     });
 
-    socket.on('incident:verified', () => {
+    socket.on('INCIDENT_VERIFIED', () => {
+      fetchDisasterTelemetry();
+    });
+
+    socket.on('INCIDENT_CREATED', () => {
       fetchDisasterTelemetry();
     });
 

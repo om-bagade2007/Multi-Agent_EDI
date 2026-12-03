@@ -1,6 +1,10 @@
-const rawBase = (import.meta as any).env?.VITE_API_URL ?? 'http://localhost:5000';
+const rawBase =
+  (import.meta as any).env?.VITE_API_URL ??
+  ((import.meta as any).env?.PROD ? '' : 'http://localhost:5000');
 const trimmedBase = String(rawBase).replace(/\/+$/, '');
-const API_BASE = trimmedBase.endsWith('/api') ? trimmedBase : `${trimmedBase}/api`;
+const API_BASE = trimmedBase
+  ? (trimmedBase.endsWith('/api') ? trimmedBase : `${trimmedBase}/api`)
+  : '/api';
 
 let refreshInFlight: Promise<boolean> | null = null;
 

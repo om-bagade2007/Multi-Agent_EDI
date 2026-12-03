@@ -157,7 +157,12 @@ export default function App() {
     setRealtimeStatus('CONNECTING');
 
     // Setup Socket.IO subscription
-    const wsUrl = (import.meta as any).env?.VITE_WS_URL ?? (import.meta as any).env?.VITE_API_URL ?? 'http://localhost:5000';
+    const wsUrl =
+      (import.meta as any).env?.VITE_WS_URL ??
+      (import.meta as any).env?.VITE_API_URL ??
+      ((import.meta as any).env?.PROD
+        ? 'https://aegis-backend-s1fu.onrender.com'
+        : 'http://localhost:5000');
     const normalizedWsUrl = String(wsUrl).replace(/\/+$/, '');
     const socket = io(normalizedWsUrl || undefined, {
       transports: ['polling', 'websocket'],

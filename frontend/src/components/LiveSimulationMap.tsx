@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { io } from 'socket.io-client';
 import {
-  API_BASE_URL,
+  buildApiUrl,
   DEFAULT_TILE_ATTRIBUTION,
   DEFAULT_TILE_LAYER_URL,
   WS_BASE_URL,
@@ -136,7 +136,7 @@ export const LiveSimulationMap: React.FC = () => {
   // 1. Fetch initial simulation state
   const fetchSimulationState = async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/api/simulation/state`);
+      const res = await fetch(buildApiUrl('/api/simulation/state'));
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
@@ -147,7 +147,7 @@ export const LiveSimulationMap: React.FC = () => {
       setLoading(false);
     } catch (err) {
       console.error('Failed to load simulation state:', err);
-      setBackendError(`Backend API unreachable at ${API_BASE_URL}. Start it with "npm run dev:backend" to load Pune facilities & live dispatch.`);
+      setBackendError('Unable to reach backend API. If using Render free tier, it may be waking up (~30-50s)—wait a moment and refresh.');
       setLoading(false);
     }
   };
@@ -283,7 +283,7 @@ export const LiveSimulationMap: React.FC = () => {
 
     const boundaryLayer = L.layerGroup().addTo(map);
 
-    fetch(`${API_BASE_URL}/api/proxy/maps-config`)
+    fetch(buildApiUrl('/api/proxy/maps-config'))
       .then((res) => (res.ok ? res.json() : null))
       .then((cfg) => {
         if (cfg?.tileLayerUrl && cfg.tileLayerUrl !== DEFAULT_TILE_LAYER_URL) {
@@ -292,7 +292,7 @@ export const LiveSimulationMap: React.FC = () => {
       })
       .catch(() => undefined);
 
-    fetch(`${API_BASE_URL}/api/city-info`)
+    fetch(buildApiUrl('/api/city-info'))
       .then((res) => (res.ok ? res.json() : null))
       .then((cityInfo) => {
         if (Array.isArray(cityInfo?.boundaryPolygon) && cityInfo.boundaryPolygon.length >= 3) {
@@ -715,12 +715,17 @@ export const LiveSimulationMap: React.FC = () => {
   const handleTriggerScenario = async (scenario: string) => {
     try {
       setLoading(true);
-      await fetch(`${API_BASE_URL}/api/simulation/trigger-mission`, {
+      const res = await fetch(buildApiUrl('/api/simulation/trigger-mission'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ scenario }),
       });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
       await fetchSimulationState();
+    } catch (err: any) {
+      setBackendError(`Failed to deploy scenario (${err?.message || 'network error'}).`);
     } finally {
       setLoading(false);
     }
@@ -730,10 +735,15 @@ export const LiveSimulationMap: React.FC = () => {
   const handleResetSimulation = async () => {
     try {
       setLoading(true);
-      await fetch(`${API_BASE_URL}/api/simulation/reset`, { method: 'POST' });
+      const res = await fetch(buildApiUrl('/api/simulation/reset'), { method: 'POST' });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
       setSimulatedUnits([]);
       setSelectedIncident(null);
       await fetchSimulationState();
+    } catch (err: any) {
+      setBackendError(`Failed to reset simulation (${err?.message || 'network error'}).`);
     } finally {
       setLoading(false);
     }

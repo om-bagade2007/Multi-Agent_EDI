@@ -42,7 +42,7 @@ export const IncidentReportForm: React.FC<{ onReportSubmitted?: (incident: any) 
   const [severity, setSeverity] = useState<number>(3);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [address, setAddress] = useState('Shivaji Nagar, Central Metropolis');
+  const [address, setAddress] = useState('Shivajinagar, Pune (PMC)');
   const [latitude, setLatitude] = useState<number>(18.52043);
   const [longitude, setLongitude] = useState<number>(73.856743);
   const [reporterName, setReporterName] = useState('');
@@ -68,7 +68,7 @@ export const IncidentReportForm: React.FC<{ onReportSubmitted?: (incident: any) 
         },
         (_err) => {
           setIsLocating(false);
-          alert('GPS detection unavailable or permission denied. Defaulted to Metropolis Center.');
+          alert('GPS detection unavailable or permission denied. Defaulted to Pune Center.');
         },
         { enableHighAccuracy: true, timeout: 8000 }
       );

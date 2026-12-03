@@ -4,7 +4,7 @@ import { createAdapter } from '@socket.io/redis-adapter';
 import { Redis } from 'ioredis';
 import { eventBus } from './eventBus.js';
 import { authService, AuthTokenPayload } from './authService.js';
-import { config } from '../config/index.js';
+import { config, isOriginAllowed } from '../config/index.js';
 import { MessageEnvelope } from '@emergency/shared';
 
 export class SocketService {
@@ -16,7 +16,9 @@ export class SocketService {
   public async init(httpServer: HttpServer, corsOrigins: string[]): Promise<SocketIOServer> {
     this.io = new SocketIOServer(httpServer, {
       cors: {
-        origin: corsOrigins,
+        origin: (origin, callback) => {
+          callback(null, !origin || isOriginAllowed(origin));
+        },
         methods: ['GET', 'POST'],
         credentials: true,
       },
