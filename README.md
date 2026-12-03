@@ -138,7 +138,7 @@ The admin portal requires an administrator account and RFC 6238 TOTP two-factor 
 
 - **Backend API & Socket.IO (`render.yaml` / `Dockerfile`):** Deployed on Render (`https://aegis-backend-s1fu.onrender.com`) using `DB_PROVIDER=postgres`, `DB_SSL=true`, `AUTO_INIT_SCHEMA=true`, `AUTO_SEED_IF_EMPTY=true`, and `COOKIE_SAME_SITE=none`.
 - **Database:** Managed PostgreSQL + PostGIS on Neon (`DATABASE_URL`).
-- **Web Portals (`frontend/vercel.json`, `admin/vercel.json`):** Deploy both Vite apps as separate Vercel projects from branch `aegis-emergency-app` with `VITE_API_URL` and `VITE_WS_URL` set to `https://aegis-backend-s1fu.onrender.com`, then list both Vercel origins in Render's `CORS_ORIGIN`.
+- **Web Portals (`frontend/vercel.json`, `admin/vercel.json`):** Deploy both Vite apps as separate Vercel projects from branch `main` with `VITE_API_URL` and `VITE_WS_URL` set to `https://aegis-backend-s1fu.onrender.com`, then list both Vercel origins in Render's `CORS_ORIGIN`.
 
 ---
 

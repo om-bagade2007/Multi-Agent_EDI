@@ -3,7 +3,7 @@ name: Build Citizen Android APK
 on:
   push:
     branches:
-      - aegis-emergency-app
+      - main
     paths:
       - "flutter_mobile/**"
       - ".github/workflows/build-citizen-apk.yml"
