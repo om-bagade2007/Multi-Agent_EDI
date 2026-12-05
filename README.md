@@ -29,10 +29,10 @@ Multi-Agent_EDI/
 ├── backend/                    # Core REST API & Realtime Gateway (Express + TypeScript)
 │   └── src/
 │       ├── config/             # Environment, port, Pune coverage & security configs
-│       ├── db/                 # Dual PostgreSQL/SQLite connector, schema.sql & seeders
+│       ├── db/                 # Dual PostgreSQL/SQLite connector, schema.sql, seed & migration
 │       ├── middleware/         # Auth, RBAC, Rate Limiting, CSRF, SSRF, Zod validation
 │       ├── scripts/            # Repository secret scanner & utility scripts
-│       ├── services/           # CAD mission tracking, dispatch, EventBus & GCS/local uploads
+│       ├── services/           # Dispatch, Incident lifecycle, OSRM/ORS Routing, EventBus & uploads
 │       ├── test-phase1..10.ts  # 10-phase automated verification suites
 │       ├── test-cloud-readiness.ts # PostgreSQL SQL translator, PMC+PCMC & concurrency tests
 │       └── server.ts           # HTTP server, Socket.IO gateway & security middleware mounts
@@ -92,8 +92,9 @@ Multi-Agent_EDI/
 ## 3. Local Quickstart Guide
 
 ### Prerequisites
-- **Node.js**: v20.0.0 or higher (built-in `node:sqlite` supported)
+- **Node.js**: v22.5.0 or higher (uses built-in `node:sqlite` cleanly on v22.5+/v24+)
 - **npm**: v9.0.0 or higher
+- **Flutter SDK** *(optional, for mobile builds/tests)*: v3.24+ (tested on Flutter 3.47.2)
 
 ### Step 1: Install Dependencies & Initialize Database
 ```bash
@@ -117,7 +118,7 @@ npm run dev:admin
 ```
 
 ### Flutter Citizen App (`flutter_mobile/`)
-The Flutter app connects by default to the live Render cloud backend (`https://aegis-backend-s1fu.onrender.com`). You can switch between **Live Cloud (Render)**, **Emulator (`10.0.2.2`)**, and **USB (`127.0.0.1`)** directly from the **Server** screen.
+The Flutter citizen app **connects automatically on startup** to the live Render cloud backend (`https://aegis-backend-s1fu.onrender.com`) with a 60-second cold-start wake-up timeout, automatic JWT token rotation (`/api/auth/refresh`), auto-migration away from unreachable local overrides, and automatic refresh of **My Complaints** when switching tabs (no manual save/reconnect step required). Optional local overrides (`Emulator 10.0.2.2`, `USB 127.0.0.1`, or custom LAN URL) remain available in the **Account & Server** tab.
 
 - **Android APK Download (GitHub Releases):** Automatically built via [.github/workflows/build-citizen-apk.yml](.github/workflows/build-citizen-apk.yml) and published at:
   `https://github.com/om-bagade2007/Multi-Agent_EDI/releases/latest/download/aegis-citizen.apk`
@@ -134,7 +135,18 @@ The admin portal requires an administrator account and RFC 6238 TOTP two-factor 
 
 ---
 
-## 4. Cloud Hosting Architecture (Render + Neon + Vercel)
+## 4. Key Operational Capabilities & Cloud Hosting
+
+### Live Simulation Map, Road Routing & Facility Placement
+- **Verified Pune PMC + PCMC Facility Network:** Seeded via [seedData.json](backend/src/db/seedData.json) with 8 Hospitals (Sassoon General, Manipal Kharadi, Deenanath Mangeshkar, Sahyadri Bibwewadi & Hadapsar, Bharati Vidyapeeth, Aditya Birla Memorial PCMC, Sancheti), 6 Police Stations, 5 Fire Stations, 2 Disaster Battalions (`NDRF-BAT-05` Sudumbare & `SDRF-CO-09` Shivajinagar), and 3 Relief Shelters. Pre-existing databases automatically upgrade legacy placeholder coordinates on startup via `upgradeLegacySeedFacilitiesIfNeeded()`.
+- **OSRM / ORS Road Routing:** `RoutingService` ([routingService.ts](backend/src/services/routingService.ts)) resolves road-following polylines (`ROUTING_PROVIDER=osrm` by default, with optional OpenRouteService key and Haversine fallback) across all 4 dispatch agents (`HOSPITAL`, `POLICE`, `FIRE`, `DISASTER`) and `/api/proxy/routing`, persisting `route_geometry` into `allocations`.
+- **Interactive Layer Controls:** [LiveSimulationMap.tsx](frontend/src/components/LiveSimulationMap.tsx) renders all facility layers (**Hospitals**, **Police**, **Fire**, **Disaster** bases, **Shelters / Evac Zones**), active **Routes**, **Units**, and **Fit All** bounds, animating units smoothly by cumulative Haversine distance along road paths.
+
+### Incident Resolution Lifecycle & Type-Aware Deduplication
+- **Type-Aware & DB-Synced Duplicate Check:** `MasterCoordinatorAgent` checks proximity (`300m` default) and time window (`30m` default) only against active (`REPORTED`/`VERIFIED`/`DISPATCHING`/`IN_PROGRESS`) incidents of the **same category**, pruning expired, resolved, rejected, or reset incidents.
+- **Resolve & Archive Workflow:** Active incidents can be resolved from either the **Live Map Drawer** (`POST /api/incidents/:id/resolve`) or the **Admin Command Center** (`POST /api/admin/incidents/:id/resolve`), removing them from the live map, releasing assigned vehicles back to stations/hospitals, clearing active duplicate caches via `INCIDENT_RESOLVED`, and archiving them in the searchable **Command Center Incident History** table.
+
+### Cloud Hosting Architecture (Render + Neon + Vercel)
 
 - **Backend API & Socket.IO (`render.yaml` / `Dockerfile`):** Deployed on Render (`https://aegis-backend-s1fu.onrender.com`) using `DB_PROVIDER=postgres`, `DB_SSL=true`, `AUTO_INIT_SCHEMA=true`, `AUTO_SEED_IF_EMPTY=true`, and `COOKIE_SAME_SITE=none`.
 - **Database:** Managed PostgreSQL + PostGIS on Neon (`DATABASE_URL`).
@@ -144,16 +156,17 @@ The admin portal requires an administrator account and RFC 6238 TOTP two-factor 
 
 ## 5. Seeded Test Credentials
 
-> **Note:** Seeded city facility records in `backend/src/db/seedData.json` are sample simulation data for the `Pune (PMC + PCMC)` coverage region. Replace with verified authorized local datasets before real-world emergency operations.
+> **Note:** Seeded Pune facility counts, bed inventories, and accounts in `backend/src/db/seedData.json` are simulation/demo defaults for `Pune (PMC + PCMC)`. Replace credentials and connect live municipal feeds before real-world emergency operations.
 
 | Role | Email | Password | Access Level |
 | :--- | :--- | :--- | :--- |
 | **Citizen (Flutter / Web)** | `citizen.user@aegis.gov` | `emergency123` | Citizen login, complaint/SOS filing & status tracking |
-| **Admin / Dispatcher** | `admin@aegis.gov` | `emergency123` | Full administrative control (requires TOTP 2FA) |
-| **Hospital Staff** | `staff.central@hospital.aegis.gov` | `emergency123` | Hospital bed management & triage telemetry |
-| **Police Responder** | `patrol11@police.aegis.gov` | `emergency123` | Call Sign `PATROL-11` (Rapid Response Unit) |
-| **Fire Responder** | `tender01@fire.aegis.gov` | `emergency123` | Call Sign `TENDER-01` (Heavy Pumper Engine) |
-| **Disaster Battalion** | `ndrf05@disaster.aegis.gov` | `emergency123` | Battalion `NDRF-BAT-05` |
+| **Admin / Dispatcher** | `admin@aegis.gov` | `emergency123` | Full administrative control, Resolve & History (requires TOTP 2FA) |
+| **Hospital Staff** | `staff.central@hospital.aegis.gov` | `emergency123` | Hospital bed management & triage telemetry (`hosp-001`) |
+| **Police Operator** | `operator@police.aegis.gov` | `emergency123` | Police dispatch monitoring & force coordination (`pol-001`) |
+| **Fire Operator** | `dispatch@fire.aegis.gov` | `emergency123` | Fire apparatus & hazmat dispatch operations (`fire-001`) |
+| **Disaster Coordinator** | `coordinator@disaster.aegis.gov` | `emergency123` | NDRF/SDRF mobilization & shelter allocation (`disaster-001`) |
+| **Field Responder** | `responder.medic1@aegis.gov` | `emergency123` | Responder unit (`MEDIC-101` — or call signs `PATROL-11`, `TENDER-01`, `NDRF-BAT-05`) |
 
 ---
 

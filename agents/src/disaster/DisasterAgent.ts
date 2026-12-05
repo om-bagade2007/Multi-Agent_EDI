@@ -16,6 +16,8 @@ import {
   calculateHaversineDistanceKm,
   estimateTravelTimeMinutes,
   generateSimulatedRouteWaypoints,
+  RouteWaypoint,
+  RoadRouteResolver,
   SYSTEM_CONSTANTS,
 } from '@emergency/shared';
 
@@ -36,23 +38,40 @@ export interface DisasterDeploymentResult {
   decisionReasons: string[];
 }
 
+export interface DisasterTeamAssignmentDetails {
+  distanceKm?: number;
+  estimatedArrivalMinutes?: number;
+  routeGeometry?: RouteWaypoint[];
+  notes?: string;
+}
+
 export interface DisasterAgentDelegates {
   queryTeams?: () => Promise<DisasterTeam[]> | DisasterTeam[];
-  assignTeam?: (teamId: string, incidentId: string) => Promise<boolean> | boolean;
+  assignTeam?: (
+    teamId: string,
+    incidentId: string,
+    details?: DisasterTeamAssignmentDetails
+  ) => Promise<boolean> | boolean;
   queryShelters?: () => Promise<Shelter[]> | Shelter[];
   allocateShelter?: (shelterId: string, incidentId: string, count: number) => Promise<boolean> | boolean;
   createEvacuationZone?: (zone: EvacuationZone) => Promise<boolean> | boolean;
   logDecision?: (log: AgentLog) => Promise<void> | void;
+  resolveRoadRoute?: RoadRouteResolver;
 }
 
 export class DisasterAgent extends BaseAgent {
   // Database access delegates injected by DisasterService
   private dbQueryTeams?: () => Promise<DisasterTeam[]> | DisasterTeam[];
-  private dbAssignTeam?: (teamId: string, incidentId: string) => Promise<boolean> | boolean;
+  private dbAssignTeam?: (
+    teamId: string,
+    incidentId: string,
+    details?: DisasterTeamAssignmentDetails
+  ) => Promise<boolean> | boolean;
   private dbQueryShelters?: () => Promise<Shelter[]> | Shelter[];
   private dbAllocateShelter?: (shelterId: string, incidentId: string, count: number) => Promise<boolean> | boolean;
   private dbCreateEvacuationZone?: (zone: EvacuationZone) => Promise<boolean> | boolean;
   private dbLogDecision?: (log: AgentLog) => Promise<void> | void;
+  private dbResolveRoadRoute?: RoadRouteResolver;
   private mobilizedEscalations: Set<string> = new Set();
 
   // Fallback state when run in standalone cluster
@@ -61,9 +80,9 @@ export class DisasterAgent extends BaseAgent {
       id: 'disaster-001',
       teamCode: 'NDRF-BAT-05',
       teamType: 'NDRF_BATTALION',
-      name: '5th National Disaster Response Battalion',
-      headquarters: 'Talegaon Disaster Response Complex, Aegis Metropolis',
-      baseLocation: { latitude: 18.5714, longitude: 73.7842 },
+      name: '5th National Disaster Response Battalion (NDRF)',
+      headquarters: '5th NDRF Battalion HQ, Sudumbare (Talegaon-Chakan Rd), Pune',
+      baseLocation: { latitude: 18.729, longitude: 73.684 },
       memberCount: 90,
       leaderName: 'Commandant Rajesh Varma',
       contactPhone: '+91-20-27660100',
@@ -81,9 +100,9 @@ export class DisasterAgent extends BaseAgent {
       id: 'disaster-002',
       teamCode: 'SDRF-CO-09',
       teamType: 'SDRF_QUICK_RESPONSE',
-      name: '9th State Disaster Rapid Response Force',
-      headquarters: 'Shivajinagar Police Grounds, Aegis Metropolis',
-      baseLocation: { latitude: 18.5301, longitude: 73.8504 },
+      name: '9th State Disaster Rapid Response Force (SDRF)',
+      headquarters: 'Shivajinagar Police Parade Ground, Shivajinagar, Pune',
+      baseLocation: { latitude: 18.530363, longitude: 73.845024 },
       memberCount: 50,
       leaderName: 'Deputy Commandant Sunita Deshmukh',
       contactPhone: '+91-20-25530200',
@@ -102,9 +121,9 @@ export class DisasterAgent extends BaseAgent {
     {
       id: 'shelter-001',
       code: 'SHELTER-BALEWADI',
-      name: 'Balewadi High-Capacity Sports Complex Shelter',
-      address: 'National Sports Complex, Balewadi, Western Corridor',
-      location: { latitude: 18.5772, longitude: 73.7663 },
+      name: 'Shree Shiv Chhatrapati Sports Complex, Balewadi',
+      address: 'Mahalunge-Balewadi Road, Balewadi, Pune',
+      location: { latitude: 18.574742, longitude: 73.7606 },
       capacity: 1500,
       currentOccupancy: 0,
       availableCapacity: 1500,
@@ -116,9 +135,9 @@ export class DisasterAgent extends BaseAgent {
     {
       id: 'shelter-002',
       code: 'SHELTER-NEHRU',
-      name: 'Nehru Central Relief Arena',
-      address: 'Nehru Memorial Grounds, Swargate, Central Core',
-      location: { latitude: 18.5034, longitude: 73.8567 },
+      name: 'Jawaharlal Nehru Stadium Relief Arena, Swargate',
+      address: 'Tilak Road, Swargate, Pune',
+      location: { latitude: 18.502265, longitude: 73.855671 },
       capacity: 1200,
       currentOccupancy: 0,
       availableCapacity: 1200,
@@ -130,9 +149,9 @@ export class DisasterAgent extends BaseAgent {
     {
       id: 'shelter-003',
       code: 'SHELTER-KOREGAON',
-      name: 'Koregaon East Municipal Community Shelter',
-      address: 'Lane 7 Community Center, Koregaon Park, Eastern Zone',
-      location: { latitude: 18.5362, longitude: 73.8940 },
+      name: 'Koregaon Park Municipal Relief Ground',
+      address: 'Lane 7, Koregaon Park, Pune',
+      location: { latitude: 18.536623, longitude: 73.893274 },
       capacity: 800,
       currentOccupancy: 0,
       availableCapacity: 800,
@@ -156,23 +175,22 @@ export class DisasterAgent extends BaseAgent {
       this.dbAllocateShelter = delegates.allocateShelter;
       this.dbCreateEvacuationZone = delegates.createEvacuationZone;
       this.dbLogDecision = delegates.logDecision;
+      this.dbResolveRoadRoute = delegates.resolveRoadRoute;
     }
   }
 
-  public setDatabaseDelegates(delegates: {
-    queryTeams: () => Promise<DisasterTeam[]> | DisasterTeam[];
-    assignTeam: (teamId: string, incidentId: string) => Promise<boolean> | boolean;
-    queryShelters: () => Promise<Shelter[]> | Shelter[];
-    allocateShelter: (shelterId: string, incidentId: string, count: number) => Promise<boolean> | boolean;
-    createEvacuationZone: (zone: EvacuationZone) => Promise<boolean> | boolean;
-    logDecision?: (log: AgentLog) => Promise<void> | void;
-  }): void {
+  public setDatabaseDelegates(delegates: DisasterAgentDelegates): void {
     this.dbQueryTeams = delegates.queryTeams;
     this.dbAssignTeam = delegates.assignTeam;
     this.dbQueryShelters = delegates.queryShelters;
     this.dbAllocateShelter = delegates.allocateShelter;
     this.dbCreateEvacuationZone = delegates.createEvacuationZone;
     this.dbLogDecision = delegates.logDecision;
+    this.dbResolveRoadRoute = delegates.resolveRoadRoute;
+  }
+
+  public resetState(): void {
+    this.mobilizedEscalations.clear();
   }
 
   protected registerEventSubscriptions(): void {
@@ -302,16 +320,37 @@ export class DisasterAgent extends BaseAgent {
 
     const selectedCandidate = rankedTeams[0] || (teams[0] ? { team: teams[0], distanceKm: 8.5, score: 0 } : undefined);
     const selectedTeam = selectedCandidate?.team;
-    const distanceKm = selectedCandidate ? Number(selectedCandidate.distanceKm.toFixed(2)) : 8.5;
-    const estimatedArrivalMinutes = estimateTravelTimeMinutes(distanceKm, 'DISASTER_TEAM');
+    const originLat = selectedTeam ? selectedTeam.baseLocation.latitude : location.latitude + 0.05;
+    const originLng = selectedTeam ? selectedTeam.baseLocation.longitude : location.longitude - 0.07;
 
-    const routeGeometry = generateSimulatedRouteWaypoints(
-      selectedTeam ? selectedTeam.baseLocation.latitude : location.latitude + 0.05,
-      selectedTeam ? selectedTeam.baseLocation.longitude : location.longitude - 0.07,
+    let distanceKm = selectedCandidate ? Number(selectedCandidate.distanceKm.toFixed(2)) : 8.5;
+    let estimatedArrivalMinutes = estimateTravelTimeMinutes(distanceKm, 'DISASTER_TEAM');
+    let routeGeometry: RouteWaypoint[] = generateSimulatedRouteWaypoints(
+      originLat,
+      originLng,
       location.latitude,
       location.longitude,
       12
     );
+
+    if (selectedTeam && this.dbResolveRoadRoute) {
+      try {
+        const roadRoute = await this.dbResolveRoadRoute(
+          originLat,
+          originLng,
+          location.latitude,
+          location.longitude,
+          'DISASTER_TEAM'
+        );
+        if (roadRoute?.waypoints?.length >= 2) {
+          routeGeometry = roadRoute.waypoints;
+          distanceKm = roadRoute.distanceKm;
+          estimatedArrivalMinutes = roadRoute.durationMinutes;
+        }
+      } catch (err: any) {
+        console.warn(`[Disaster Agent] Road route resolution failed, using fallback path: ${err?.message || err}`);
+      }
+    }
 
     if (selectedTeam) {
       decisionReasons.push(
@@ -320,7 +359,12 @@ export class DisasterAgent extends BaseAgent {
 
       // Update DB status if delegate is bound
       if (this.dbAssignTeam) {
-        await this.dbAssignTeam(selectedTeam.id, incidentId);
+        await this.dbAssignTeam(selectedTeam.id, incidentId, {
+          distanceKm,
+          estimatedArrivalMinutes,
+          routeGeometry,
+          notes: `Mobilized ${selectedTeam.teamCode} from ${selectedTeam.headquarters}`,
+        });
       } else {
         selectedTeam.status = 'ASSIGNED';
       }
@@ -555,16 +599,21 @@ export class DisasterAgent extends BaseAgent {
     this.mobilizedEscalations.add(incidentId);
 
     console.warn(`[Disaster Agent] Escalation alert received from ${envelope.sender} for correlation ${incidentId}. Mobilizing emergency disaster contingency.`);
-    
+
+    const escalationLocation =
+      envelope.payload?.location?.latitude != null && envelope.payload?.location?.longitude != null
+        ? envelope.payload.location
+        : {
+            latitude: SYSTEM_CONSTANTS.DEFAULT_CENTER_LAT,
+            longitude: SYSTEM_CONSTANTS.DEFAULT_CENTER_LNG,
+          };
+
     // Auto-mobilize SDRF Quick Response if not already engaged
     await this.planDisasterResponse(
       incidentId,
-      'MASS_CASUALTY',
+      envelope.payload?.incidentType || 'MASS_CASUALTY',
       5,
-      {
-        latitude: SYSTEM_CONSTANTS.DEFAULT_CENTER_LAT,
-        longitude: SYSTEM_CONSTANTS.DEFAULT_CENTER_LNG,
-      },
+      escalationLocation,
       true,
       100
     );

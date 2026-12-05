@@ -45,6 +45,8 @@ export class MasterCoordinatorAgent extends BaseAgent {
   private dbLogDecision?: (log: AgentLog) => Promise<void> | void;
   private dbQueryRecentIncidents?: (sinceIso: string) => Promise<Incident[]> | Incident[];
   private coverageMode: CoverageBoundaryMode = SYSTEM_CONSTANTS.COVERAGE_BOUNDARY_MODE;
+  private duplicateDistanceMeters = 300;
+  private duplicateTimeWindowMinutes = 30;
 
   constructor(
     publisher: AgentBusPublisher,
@@ -65,6 +67,25 @@ export class MasterCoordinatorAgent extends BaseAgent {
 
   public setCoverageMode(mode: CoverageBoundaryMode): void {
     this.coverageMode = mode;
+  }
+
+  public setThresholds(thresholds: {
+    duplicateDistanceMeters?: number;
+    duplicateTimeWindowMinutes?: number;
+  }): void {
+    if (typeof thresholds.duplicateDistanceMeters === 'number' && thresholds.duplicateDistanceMeters > 0) {
+      this.duplicateDistanceMeters = thresholds.duplicateDistanceMeters;
+    }
+    if (typeof thresholds.duplicateTimeWindowMinutes === 'number' && thresholds.duplicateTimeWindowMinutes > 0) {
+      this.duplicateTimeWindowMinutes = thresholds.duplicateTimeWindowMinutes;
+    }
+  }
+
+  public resetState(): void {
+    this.activeIncidents.clear();
+    this.reporterSubmissionHistory.clear();
+    this.escalatedIncidents.clear();
+    this.activeIncidentsCount = 0;
   }
 
   protected registerEventSubscriptions(): void {
@@ -209,6 +230,41 @@ export class MasterCoordinatorAgent extends BaseAgent {
     }
     console.log(`[Master Agent] Analyzing report ${incident.trackingNumber} (${incident.type}, Severity: ${incident.severity})...`);
 
+    // If IncidentService already evaluated and flagged DUPLICATE or SUSPICIOUS, do not re-evaluate or double-count rate limits.
+    if (['DUPLICATE', 'SUSPICIOUS', 'REJECTED'].includes(incident.status)) {
+      return;
+    }
+
+    // If already verified by synchronous pre-check in IncidentService, proceed directly to broadcast & dispatch.
+    if (incident.status === 'VERIFIED' && incident.verificationDetails?.verifiedAt) {
+      this.activeIncidents.set(incident.id, incident);
+      this.activeIncidentsCount++;
+
+      const verifiedPayload: IncidentVerifiedPayload = {
+        incidentId: incident.id,
+        confidenceScore: incident.confidenceScore,
+        isGenuine: true,
+        isDuplicate: false,
+        activatedAgents: incident.activatedAgents,
+        urgencyLevel: incident.severity,
+        verificationNotes: incident.verificationDetails.verificationNotes || 'Verified',
+      };
+
+      await this.emitEvent(
+        AgentEventType.INCIDENT_VERIFIED,
+        'BROADCAST',
+        incident.id,
+        incident.severity,
+        verifiedPayload
+      );
+
+      console.log(`[Master Agent] Incident ${incident.trackingNumber} VERIFIED. Activating parallel agents: [${incident.activatedAgents.join(', ')}]`);
+      for (const targetAgent of incident.activatedAgents) {
+        await this.dispatchResourceRequest(incident, targetAgent);
+      }
+      return;
+    }
+
     const result = await this.evaluateIncident(incident);
 
     // Update incident fields
@@ -341,25 +397,52 @@ export class MasterCoordinatorAgent extends BaseAgent {
   }
 
   private async findDuplicate(newIncident: Incident): Promise<{ id: string; trackingNumber: string; distanceMeters: number } | null> {
-    const candidates = new Map<string, Incident>(this.activeIncidents);
+    const windowMs = this.duplicateTimeWindowMinutes * 60 * 1000;
+    const cutoffMs = Date.now() - windowMs;
+    const sinceIso = new Date(cutoffMs).toISOString();
+
+    // Prune expired or non-active incidents from the in-memory cache
+    for (const [id, cached] of this.activeIncidents.entries()) {
+      const createdMs = new Date(cached.createdAt).getTime();
+      if ((!Number.isNaN(createdMs) && createdMs < cutoffMs) || ['REJECTED', 'DUPLICATE', 'RESOLVED'].includes(cached.status)) {
+        this.activeIncidents.delete(id);
+      }
+    }
+
+    const candidates = new Map<string, Incident>();
 
     if (this.dbQueryRecentIncidents) {
       try {
-        const sinceIso = new Date(Date.now() - 30 * 60 * 1000).toISOString();
         const dbIncidents = await this.dbQueryRecentIncidents(sinceIso);
-        for (const inc of dbIncidents) {
-          if (!candidates.has(inc.id)) {
-            candidates.set(inc.id, inc);
+        const dbIds = new Set(dbIncidents.map((inc) => inc.id));
+        // Keep in-memory cache aligned with authoritative database status (e.g. resolved or reset incidents)
+        for (const id of this.activeIncidents.keys()) {
+          if (!dbIds.has(id)) {
+            this.activeIncidents.delete(id);
           }
+        }
+        for (const inc of dbIncidents) {
+          candidates.set(inc.id, inc);
         }
       } catch (err) {
         console.warn('[Master Agent] Failed to query recent incidents from DB for duplicate check:', err);
+        for (const [id, inc] of this.activeIncidents.entries()) {
+          candidates.set(id, inc);
+        }
+      }
+    } else {
+      for (const [id, inc] of this.activeIncidents.entries()) {
+        candidates.set(id, inc);
       }
     }
 
     for (const active of candidates.values()) {
       if (active.id === newIncident.id) continue;
       if (['REJECTED', 'DUPLICATE', 'RESOLVED'].includes(active.status)) continue;
+      if (active.type !== newIncident.type) continue;
+
+      const activeCreatedMs = new Date(active.createdAt).getTime();
+      if (!Number.isNaN(activeCreatedMs) && activeCreatedMs < cutoffMs) continue;
 
       const distKm = calculateHaversineDistanceKm(
         newIncident.location.latitude,
@@ -369,7 +452,7 @@ export class MasterCoordinatorAgent extends BaseAgent {
       );
 
       const distMeters = Math.round(distKm * 1000);
-      if (distMeters <= 300) {
+      if (distMeters <= this.duplicateDistanceMeters) {
         return {
           id: active.id,
           trackingNumber: active.trackingNumber,
@@ -459,6 +542,7 @@ export class MasterCoordinatorAgent extends BaseAgent {
 
     console.warn(`[Master Agent] Resource unavailable reported by Agent:${envelope.sender} for incident ${envelope.correlationId}. Triggering auto-escalation.`);
 
+    const escalatedInc = this.activeIncidents.get(envelope.correlationId);
     await this.emitEvent(
       AgentEventType.ESCALATION,
       'DISASTER',
@@ -466,6 +550,8 @@ export class MasterCoordinatorAgent extends BaseAgent {
       5,
       {
         incidentId: envelope.correlationId,
+        incidentType: escalatedInc?.type,
+        location: escalatedInc?.location,
         initiatingAgent: envelope.sender,
         targetAgent: 'DISASTER',
         severity: 5,

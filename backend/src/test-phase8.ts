@@ -387,6 +387,15 @@ async function runPhase8Tests() {
 
   console.log(`  [PASS] System Health verified (Heap: ${sysHealth.memory.heapUsedMb}MB, Uptime: ${sysHealth.uptimeSeconds}s)`);
 
+  // Clean up temporary CRUD test records so repeated test runs do not stack duplicate rows
+  await db.run('DELETE FROM police_units WHERE id = ?', [newUnit.id]);
+  await db.run('DELETE FROM fire_trucks WHERE id = ?', [newTruck.id]);
+  await db.run('DELETE FROM police_stations WHERE id = ?', [newStation.id]);
+  await db.run('DELETE FROM fire_stations WHERE id = ?', [newFireStation.id]);
+  await db.run('DELETE FROM bed_inventory WHERE hospital_id = ?', [newHospital.id]);
+  await db.run('DELETE FROM hospitals WHERE id = ?', [newHospital.id]);
+  await db.run('DELETE FROM users WHERE id = ?', [newUser.id]);
+
   console.log('===============================================================');
   console.log(' [SUCCESS] All 25/25 Phase 8 Admin Portal tests PASSED!');
   console.log('===============================================================');

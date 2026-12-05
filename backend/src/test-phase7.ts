@@ -44,15 +44,22 @@ async function runPhase7Tests() {
   assert.strictEqual(citizenSos.status, 'VERIFIED', 'Master Agent auto-verifies genuine mobile report');
   console.log(`  [PASS] Citizen One-Tap SOS received and verified (${citizenSos.trackingNumber})`);
 
-  // Allow async parallel dispatches to complete on event bus
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  // Allow async parallel dispatches (including Hospital OSRM routing) to complete on event bus
+  let trackedIncident = await incidentService.getIncidentById(citizenSos.id);
+  for (
+    let i = 0;
+    i < 40 && !trackedIncident.allocations.some((a: any) => a.agent_role === 'HOSPITAL');
+    i++
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    trackedIncident = await incidentService.getIncidentById(citizenSos.id);
+  }
 
   // ---------------------------------------------------------------------------
   // 2. Testing Citizen Live Tracking Telemetry
   // ---------------------------------------------------------------------------
   console.log('\n--- 2. Testing Citizen Live Tracking & Fleet Breakdown ---');
 
-  const trackedIncident = await incidentService.getIncidentById(citizenSos.id);
   assert.ok(trackedIncident, 'Must retrieve incident by ID for mobile tracking');
   assert.ok(trackedIncident.allocations.length >= 1, 'Assigned units present in mobile tracking payload');
 

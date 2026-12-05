@@ -1,6 +1,6 @@
 {
   "city": {
-    "name": "Aegis Metropolis",
+    "name": "Pune PMC & PCMC (Aegis Command)",
     "center": {
       "latitude": 18.52043,
       "longitude": 73.856743
@@ -139,15 +139,15 @@
   "hospitals": [
     {
       "id": "hosp-001",
-      "name": "Central General Hospital & Trauma Institute",
+      "name": "Sassoon General Hospital",
       "code": "CGH-CENTRAL",
-      "address": "100 MG Road, Shivaji Nagar, Aegis Metropolis",
+      "address": "Jayaprakash Narayan Road, Somwar Peth, Pune",
       "location": {
-        "latitude": 18.5312,
-        "longitude": 73.8445
+        "latitude": 18.525143,
+        "longitude": 73.869566
       },
-      "contactPhone": "+91-20-25501001",
-      "emergencyContact": "+91-20-25501108",
+      "contactPhone": "+91-20-26128000",
+      "emergencyContact": "+91-20-26127301",
       "totalBeds": 450,
       "availableBeds": 120,
       "icuTotalBeds": 60,
@@ -164,15 +164,15 @@
     },
     {
       "id": "hosp-002",
-      "name": "St. Jude Emergency Medical Center",
+      "name": "Manipal Hospital, Kharadi",
       "code": "SJM-NORTH",
-      "address": "45 Airport Road, Viman Nagar, Aegis Metropolis",
+      "address": "Kharadi Bypass, Kharadi, Pune",
       "location": {
-        "latitude": 18.5679,
-        "longitude": 73.9143
+        "latitude": 18.541182,
+        "longitude": 73.935563
       },
-      "contactPhone": "+91-20-26602002",
-      "emergencyContact": "+91-20-26602108",
+      "contactPhone": "+91-20-61656666",
+      "emergencyContact": "+91-20-61656600",
       "totalBeds": 320,
       "availableBeds": 75,
       "icuTotalBeds": 40,
@@ -189,15 +189,15 @@
     },
     {
       "id": "hosp-003",
-      "name": "Westside Memorial Super-Speciality Hospital",
+      "name": "Deenanath Mangeshkar Hospital & Research Center",
       "code": "WMH-WEST",
-      "address": "12 University Avenue, Kothrud, Aegis Metropolis",
+      "address": "Maai Mangeshkar Path, Erandwane, Pune",
       "location": {
-        "latitude": 18.5074,
-        "longitude": 73.8077
+        "latitude": 18.501854,
+        "longitude": 73.832798
       },
-      "contactPhone": "+91-20-25403003",
-      "emergencyContact": "+91-20-25403108",
+      "contactPhone": "+91-20-40151000",
+      "emergencyContact": "+91-20-49153108",
       "totalBeds": 280,
       "availableBeds": 54,
       "icuTotalBeds": 35,
@@ -214,40 +214,40 @@
     },
     {
       "id": "hosp-004",
-      "name": "South Bay Apex Hospital",
+      "name": "Sahyadri Hospital, Bibwewadi",
       "code": "SBA-SOUTH",
-      "address": "88 Satara Expressway, Bibwewadi, Aegis Metropolis",
+      "address": "Shree Suvarna Bank Road, Bibwewadi, Pune",
       "location": {
-        "latitude": 18.4682,
-        "longitude": 73.8624
+        "latitude": 18.478174,
+        "longitude": 73.862105
       },
-      "contactPhone": "+91-20-24204004",
-      "emergencyContact": "+91-20-24204108",
+      "contactPhone": "+91-20-67213300",
+      "emergencyContact": "+91-20-67213308",
       "totalBeds": 220,
       "availableBeds": 62,
       "icuTotalBeds": 25,
       "icuAvailableBeds": 8,
       "emergencyTotalBeds": 25,
       "emergencyAvailableBeds": 14,
-      "traumaLevel": 3,
+      "traumaLevel": 2,
       "hasHelipad": false,
       "hasBurnUnit": false,
-      "hasCathLab": false,
+      "hasCathLab": true,
       "totalAmbulances": 5,
       "availableAmbulances": 3,
       "isActive": true
     },
     {
       "id": "hosp-005",
-      "name": "Metro East Community Healthcare Center",
+      "name": "Sahyadri Super Speciality Hospital, Hadapsar",
       "code": "MEC-EAST",
-      "address": "21 Hadapsar Bypass, Magarpatta, Aegis Metropolis",
+      "address": "Solapur Road, Hadapsar, Pune",
       "location": {
-        "latitude": 18.5089,
-        "longitude": 73.9259
+        "latitude": 18.50316,
+        "longitude": 73.932149
       },
-      "contactPhone": "+91-20-26805005",
-      "emergencyContact": "+91-20-26805108",
+      "contactPhone": "+91-20-67215000",
+      "emergencyContact": "+91-20-67215108",
       "totalBeds": 180,
       "availableBeds": 45,
       "icuTotalBeds": 20,
@@ -261,18 +261,93 @@
       "totalAmbulances": 4,
       "availableAmbulances": 3,
       "isActive": true
+    },
+    {
+      "id": "hosp-006",
+      "name": "Bharati Vidyapeeth Medical College & Hospital",
+      "code": "BVH-KATRAJ",
+      "address": "Katraj-Dhankawadi, Satara Road, Pune",
+      "location": {
+        "latitude": 18.458227,
+        "longitude": 73.857933
+      },
+      "contactPhone": "+91-20-24373226",
+      "emergencyContact": "+91-20-40555555",
+      "totalBeds": 340,
+      "availableBeds": 95,
+      "icuTotalBeds": 45,
+      "icuAvailableBeds": 14,
+      "emergencyTotalBeds": 35,
+      "emergencyAvailableBeds": 16,
+      "traumaLevel": 2,
+      "hasHelipad": false,
+      "hasBurnUnit": true,
+      "hasCathLab": true,
+      "totalAmbulances": 6,
+      "availableAmbulances": 4,
+      "isActive": true
+    },
+    {
+      "id": "hosp-007",
+      "name": "Aditya Birla Memorial Hospital",
+      "code": "ABM-PCMC",
+      "address": "Aditya Birla Hospital Marg, Thergaon, Pimpri-Chinchwad",
+      "location": {
+        "latitude": 18.625844,
+        "longitude": 73.774991
+      },
+      "contactPhone": "+91-20-30717500",
+      "emergencyContact": "+91-20-30717600",
+      "totalBeds": 360,
+      "availableBeds": 88,
+      "icuTotalBeds": 48,
+      "icuAvailableBeds": 15,
+      "emergencyTotalBeds": 40,
+      "emergencyAvailableBeds": 18,
+      "traumaLevel": 1,
+      "hasHelipad": true,
+      "hasBurnUnit": false,
+      "hasCathLab": true,
+      "totalAmbulances": 8,
+      "availableAmbulances": 5,
+      "isActive": true
+    },
+    {
+      "id": "hosp-008",
+      "name": "Sancheti Institute for Orthopaedics & Rehabilitation",
+      "code": "SCH-SHIVAJI",
+      "address": "Thube Park Road, Shivajinagar, Pune",
+      "location": {
+        "latitude": 18.529923,
+        "longitude": 73.852894
+      },
+      "contactPhone": "+91-20-28999999",
+      "emergencyContact": "+91-20-25539393",
+      "totalBeds": 200,
+      "availableBeds": 48,
+      "icuTotalBeds": 24,
+      "icuAvailableBeds": 7,
+      "emergencyTotalBeds": 20,
+      "emergencyAvailableBeds": 10,
+      "traumaLevel": 2,
+      "hasHelipad": false,
+      "hasBurnUnit": false,
+      "hasCathLab": false,
+      "totalAmbulances": 4,
+      "availableAmbulances": 3,
+      "isActive": true
     }
   ],
   "policeStations": [
     {
       "id": "pol-001",
-      "name": "Metro Central Police Headquarters",
+      "name": "Pune Police Commissionerate HQ (Camp)",
       "code": "P-HQ-CENTRAL",
       "division": "Central Zone",
-      "address": "Police Commissionerate, Camp, Aegis Metropolis",
+      "address": "Sadhu Vaswani Road, Camp, Pune",
       "location": {
-        "latitude": 18.5196,
-        "longitude": 73.8791
+        "latitude": 18.5255,
+        "longitude": 73.8766
       },
       "contactPhone": "+91-20-26122880",
       "totalUnits": 20,
@@ -280,13 +355,13 @@
     },
     {
       "id": "pol-002",
-      "name": "Northside Precinct Police Station",
+      "name": "Yerawada Police Station",
       "code": "P-NORTH",
       "division": "North Zone",
-      "address": "Kalyani Nagar Main Rd, Aegis Metropolis",
+      "address": "Don Bosco Road, Yerawada, Pune",
       "location": {
-        "latitude": 18.5482,
-        "longitude": 73.9038
+        "latitude": 18.552799,
+        "longitude": 73.895797
       },
       "contactPhone": "+91-20-26611002",
       "totalUnits": 14,
@@ -294,13 +369,13 @@
     },
     {
       "id": "pol-003",
-      "name": "West End Precinct Police Station",
+      "name": "Kothrud Police Station",
       "code": "P-WEST",
       "division": "West Zone",
-      "address": "Paud Road, Kothrud, Aegis Metropolis",
+      "address": "Paud Road, Kothrud, Pune",
       "location": {
-        "latitude": 18.5034,
-        "longitude": 73.8115
+        "latitude": 18.506629,
+        "longitude": 73.802475
       },
       "contactPhone": "+91-20-25381003",
       "totalUnits": 12,
@@ -308,29 +383,57 @@
     },
     {
       "id": "pol-004",
-      "name": "South Division Police Station",
+      "name": "Swargate Police Station",
       "code": "P-SOUTH",
       "division": "South Zone",
-      "address": "Swargate Junction, Aegis Metropolis",
+      "address": "Jagannath Shankarsheth Marg, Swargate, Pune",
       "location": {
-        "latitude": 18.4989,
-        "longitude": 73.8587
+        "latitude": 18.500792,
+        "longitude": 73.859159
       },
       "contactPhone": "+91-20-24441004",
       "totalUnits": 12,
       "availableUnits": 10
+    },
+    {
+      "id": "pol-005",
+      "name": "Bibwewadi Police Station",
+      "code": "P-BIBWEWADI",
+      "division": "South Zone",
+      "address": "Swami Vivekanand Road, Bibwewadi, Pune",
+      "location": {
+        "latitude": 18.4725,
+        "longitude": 73.8585
+      },
+      "contactPhone": "+91-20-24211005",
+      "totalUnits": 10,
+      "availableUnits": 8
+    },
+    {
+      "id": "pol-006",
+      "name": "Shivajinagar Police Station",
+      "code": "P-SHIVAJI",
+      "division": "Central Zone",
+      "address": "Shivajinagar, Pune",
+      "location": {
+        "latitude": 18.529982,
+        "longitude": 73.850013
+      },
+      "contactPhone": "+91-20-25531006",
+      "totalUnits": 12,
+      "availableUnits": 9
     }
   ],
   "fireStations": [
     {
       "id": "fire-001",
-      "name": "Station 1 - Central Fire & Rescue HQ",
+      "name": "Pune Central Fire Station (Lohiya Nagar)",
       "code": "FS-01-HQ",
       "zone": "Central Zone",
-      "address": "Bhawani Peth, Aegis Metropolis",
+      "address": "Krantiveer Lahuji Vastad Salve Path, Ganesh Peth, Pune",
       "location": {
-        "latitude": 18.5112,
-        "longitude": 73.8672
+        "latitude": 18.506553,
+        "longitude": 73.865258
       },
       "contactPhone": "+91-20-26451001",
       "totalTrucks": 8,
@@ -338,13 +441,13 @@
     },
     {
       "id": "fire-002",
-      "name": "Station 2 - North Industrial Fire Station",
+      "name": "Yerawada Fire Station",
       "code": "FS-02-NORTH",
       "zone": "North Zone",
-      "address": "Yerwada Industrial Area, Aegis Metropolis",
+      "address": "Sangamwadi Road, Yerawada, Pune",
       "location": {
-        "latitude": 18.5539,
-        "longitude": 73.8821
+        "latitude": 18.5562,
+        "longitude": 73.8735
       },
       "contactPhone": "+91-20-26681002",
       "totalTrucks": 6,
@@ -352,13 +455,13 @@
     },
     {
       "id": "fire-003",
-      "name": "Station 3 - Westside Fire & Rescue Station",
+      "name": "Erandwane Fire Station",
       "code": "FS-03-WEST",
       "zone": "West Zone",
-      "address": "Karve Road, Erandwane, Aegis Metropolis",
+      "address": "Kashibai Amrutrao Khilare Path, Erandwane, Pune",
       "location": {
-        "latitude": 18.5081,
-        "longitude": 73.8296
+        "latitude": 18.506727,
+        "longitude": 73.832804
       },
       "contactPhone": "+91-20-25441003",
       "totalTrucks": 5,
@@ -366,15 +469,29 @@
     },
     {
       "id": "fire-004",
-      "name": "Station 4 - South Valley Fire Station",
+      "name": "Katraj Fire Station",
       "code": "FS-04-SOUTH",
       "zone": "South Zone",
-      "address": "Katraj Bypass, Aegis Metropolis",
+      "address": "Satara Road, Katraj, Pune",
       "location": {
-        "latitude": 18.4556,
-        "longitude": 73.8564
+        "latitude": 18.444,
+        "longitude": 73.857
       },
       "contactPhone": "+91-20-24371004",
+      "totalTrucks": 4,
+      "availableTrucks": 3
+    },
+    {
+      "id": "fire-005",
+      "name": "Kondhwa Fire Station",
+      "code": "FS-05-KONDHWA",
+      "zone": "South-East Zone",
+      "address": "Kondhwa Main Road, Kondhwa, Pune",
+      "location": {
+        "latitude": 18.461488,
+        "longitude": 73.889932
+      },
+      "contactPhone": "+91-20-26831005",
       "totalTrucks": 4,
       "availableTrucks": 3
     }
@@ -384,11 +501,11 @@
       "id": "disaster-001",
       "teamCode": "NDRF-BAT-05",
       "teamType": "NDRF_BATTALION",
-      "name": "5th National Disaster Response Battalion",
-      "headquarters": "Talegaon Disaster Response Complex, Aegis Metropolis",
+      "name": "5th National Disaster Response Battalion (NDRF)",
+      "headquarters": "5th NDRF Battalion HQ, Sudumbare (Talegaon-Chakan Rd), Pune",
       "baseLocation": {
-        "latitude": 18.5714,
-        "longitude": 73.7842
+        "latitude": 18.729,
+        "longitude": 73.684
       },
       "memberCount": 90,
       "leaderName": "Commandant Rajesh Varma",
@@ -406,11 +523,11 @@
       "id": "disaster-002",
       "teamCode": "SDRF-CO-09",
       "teamType": "SDRF_QUICK_RESPONSE",
-      "name": "9th State Disaster Rapid Response Force",
-      "headquarters": "Shivajinagar Police Grounds, Aegis Metropolis",
+      "name": "9th State Disaster Rapid Response Force (SDRF)",
+      "headquarters": "Shivajinagar Police Parade Ground, Shivajinagar, Pune",
       "baseLocation": {
-        "latitude": 18.5301,
-        "longitude": 73.8504
+        "latitude": 18.530363,
+        "longitude": 73.845024
       },
       "memberCount": 50,
       "leaderName": "Deputy Commandant Sunita Deshmukh",
@@ -428,11 +545,11 @@
     {
       "id": "shelter-001",
       "code": "SHELTER-BALEWADI",
-      "name": "Balewadi High-Capacity Sports Complex Shelter",
-      "address": "National Sports Complex, Balewadi, Western Corridor, Aegis Metropolis",
+      "name": "Shree Shiv Chhatrapati Sports Complex, Balewadi",
+      "address": "Mahalunge-Balewadi Road, Balewadi, Pune",
       "location": {
-        "latitude": 18.5772,
-        "longitude": 73.7663
+        "latitude": 18.574742,
+        "longitude": 73.7606
       },
       "capacity": 1500,
       "currentOccupancy": 0,
@@ -449,11 +566,11 @@
     {
       "id": "shelter-002",
       "code": "SHELTER-NEHRU",
-      "name": "Nehru Central Relief Arena",
-      "address": "Nehru Memorial Grounds, Swargate, Central Core, Aegis Metropolis",
+      "name": "Jawaharlal Nehru Stadium Relief Arena, Swargate",
+      "address": "Tilak Road, Swargate, Pune",
       "location": {
-        "latitude": 18.5034,
-        "longitude": 73.8567
+        "latitude": 18.502265,
+        "longitude": 73.855671
       },
       "capacity": 1200,
       "currentOccupancy": 0,
@@ -469,11 +586,11 @@
     {
       "id": "shelter-003",
       "code": "SHELTER-KOREGAON",
-      "name": "Koregaon East Municipal Community Shelter",
-      "address": "Lane 7 Community Center, Koregaon Park, Eastern Zone, Aegis Metropolis",
+      "name": "Koregaon Park Municipal Relief Ground",
+      "address": "Lane 7, Koregaon Park, Pune",
       "location": {
-        "latitude": 18.5362,
-        "longitude": 73.8940
+        "latitude": 18.536623,
+        "longitude": 73.893274
       },
       "capacity": 800,
       "currentOccupancy": 0,
@@ -496,7 +613,7 @@
         "vehicleNumber": "MH-12-EM-1001",
         "type": "ADVANCED_LIFE_SUPPORT",
         "status": "AVAILABLE",
-        "location": { "latitude": 18.5312, "longitude": 73.8445 }
+        "location": { "latitude": 18.525143, "longitude": 73.869566 }
       },
       {
         "id": "amb-002",
@@ -505,7 +622,7 @@
         "vehicleNumber": "MH-12-EM-1002",
         "type": "BASIC_LIFE_SUPPORT",
         "status": "AVAILABLE",
-        "location": { "latitude": 18.5330, "longitude": 73.8470 }
+        "location": { "latitude": 18.5256, "longitude": 73.8701 }
       },
       {
         "id": "amb-003",
@@ -514,7 +631,7 @@
         "vehicleNumber": "MH-12-EM-2001",
         "type": "ADVANCED_LIFE_SUPPORT",
         "status": "AVAILABLE",
-        "location": { "latitude": 18.5679, "longitude": 73.9143 }
+        "location": { "latitude": 18.541182, "longitude": 73.935563 }
       },
       {
         "id": "amb-004",
@@ -523,7 +640,7 @@
         "vehicleNumber": "MH-12-EM-3001",
         "type": "ADVANCED_LIFE_SUPPORT",
         "status": "AVAILABLE",
-        "location": { "latitude": 18.5074, "longitude": 73.8077 }
+        "location": { "latitude": 18.501854, "longitude": 73.832798 }
       },
       {
         "id": "amb-005",
@@ -532,7 +649,7 @@
         "vehicleNumber": "MH-12-EM-4001",
         "type": "BASIC_LIFE_SUPPORT",
         "status": "AVAILABLE",
-        "location": { "latitude": 18.4682, "longitude": 73.8624 }
+        "location": { "latitude": 18.478174, "longitude": 73.862105 }
       },
       {
         "id": "amb-006",
@@ -541,7 +658,34 @@
         "vehicleNumber": "MH-12-EM-5001",
         "type": "BASIC_LIFE_SUPPORT",
         "status": "AVAILABLE",
-        "location": { "latitude": 18.5089, "longitude": 73.9259 }
+        "location": { "latitude": 18.50316, "longitude": 73.932149 }
+      },
+      {
+        "id": "amb-007",
+        "callSign": "MEDIC-601",
+        "hospitalId": "hosp-006",
+        "vehicleNumber": "MH-12-EM-6001",
+        "type": "ADVANCED_LIFE_SUPPORT",
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.458227, "longitude": 73.857933 }
+      },
+      {
+        "id": "amb-008",
+        "callSign": "MEDIC-701",
+        "hospitalId": "hosp-007",
+        "vehicleNumber": "MH-14-EM-7001",
+        "type": "ADVANCED_LIFE_SUPPORT",
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.625844, "longitude": 73.774991 }
+      },
+      {
+        "id": "amb-009",
+        "callSign": "MEDIC-801",
+        "hospitalId": "hosp-008",
+        "vehicleNumber": "MH-12-EM-8001",
+        "type": "BASIC_LIFE_SUPPORT",
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.529923, "longitude": 73.852894 }
       }
     ],
     "policeUnits": [
@@ -552,7 +696,7 @@
         "vehicleNumber": "MH-12-PL-0111",
         "type": "RAPID_RESPONSE",
         "status": "AVAILABLE",
-        "location": { "latitude": 18.5196, "longitude": 73.8791 }
+        "location": { "latitude": 18.5255, "longitude": 73.8766 }
       },
       {
         "id": "pol-u-002",
@@ -561,7 +705,7 @@
         "vehicleNumber": "MH-12-PL-0112",
         "type": "PATROL",
         "status": "AVAILABLE",
-        "location": { "latitude": 18.5250, "longitude": 73.8650 }
+        "location": { "latitude": 18.5262, "longitude": 73.8758 }
       },
       {
         "id": "pol-u-003",
@@ -570,7 +714,7 @@
         "vehicleNumber": "MH-12-PL-0221",
         "type": "PATROL",
         "status": "AVAILABLE",
-        "location": { "latitude": 18.5482, "longitude": 73.9038 }
+        "location": { "latitude": 18.552799, "longitude": 73.895797 }
       },
       {
         "id": "pol-u-004",
@@ -579,7 +723,7 @@
         "vehicleNumber": "MH-12-PL-0331",
         "type": "TRAFFIC",
         "status": "AVAILABLE",
-        "location": { "latitude": 18.5034, "longitude": 73.8115 }
+        "location": { "latitude": 18.506629, "longitude": 73.802475 }
       },
       {
         "id": "pol-u-005",
@@ -588,7 +732,25 @@
         "vehicleNumber": "MH-12-PL-0441",
         "type": "SUPERVISOR",
         "status": "AVAILABLE",
-        "location": { "latitude": 18.4989, "longitude": 73.8587 }
+        "location": { "latitude": 18.500792, "longitude": 73.859159 }
+      },
+      {
+        "id": "pol-u-006",
+        "callSign": "PATROL-51",
+        "stationId": "pol-005",
+        "vehicleNumber": "MH-12-PL-0551",
+        "type": "PATROL",
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.4725, "longitude": 73.8585 }
+      },
+      {
+        "id": "pol-u-007",
+        "callSign": "PATROL-61",
+        "stationId": "pol-006",
+        "vehicleNumber": "MH-12-PL-0661",
+        "type": "RAPID_RESPONSE",
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.529982, "longitude": 73.850013 }
       }
     ],
     "fireTrucks": [
@@ -602,7 +764,7 @@
         "foamCapacityLiters": 600,
         "ladderHeightMeters": 0,
         "status": "AVAILABLE",
-        "location": { "latitude": 18.5112, "longitude": 73.8672 }
+        "location": { "latitude": 18.506553, "longitude": 73.865258 }
       },
       {
         "id": "ft-002",
@@ -614,7 +776,7 @@
         "foamCapacityLiters": 300,
         "ladderHeightMeters": 42,
         "status": "AVAILABLE",
-        "location": { "latitude": 18.5112, "longitude": 73.8672 }
+        "location": { "latitude": 18.5069, "longitude": 73.8657 }
       },
       {
         "id": "ft-003",
@@ -626,7 +788,7 @@
         "foamCapacityLiters": 1200,
         "ladderHeightMeters": 0,
         "status": "AVAILABLE",
-        "location": { "latitude": 18.5539, "longitude": 73.8821 }
+        "location": { "latitude": 18.5562, "longitude": 73.8735 }
       },
       {
         "id": "ft-004",
@@ -638,9 +800,32 @@
         "foamCapacityLiters": 500,
         "ladderHeightMeters": 0,
         "status": "AVAILABLE",
-        "location": { "latitude": 18.5081, "longitude": 73.8296 }
+        "location": { "latitude": 18.506727, "longitude": 73.832804 }
+      },
+      {
+        "id": "ft-005",
+        "callSign": "TENDER-04",
+        "stationId": "fire-004",
+        "vehicleNumber": "MH-12-FD-0041",
+        "type": "PUMPER",
+        "waterCapacityLiters": 4000,
+        "foamCapacityLiters": 500,
+        "ladderHeightMeters": 0,
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.444, "longitude": 73.857 }
+      },
+      {
+        "id": "ft-006",
+        "callSign": "RESCUE-05",
+        "stationId": "fire-005",
+        "vehicleNumber": "MH-12-FD-0051",
+        "type": "RESCUE_TENDER",
+        "waterCapacityLiters": 3000,
+        "foamCapacityLiters": 400,
+        "ladderHeightMeters": 0,
+        "status": "AVAILABLE",
+        "location": { "latitude": 18.461488, "longitude": 73.889932 }
       }
     ]
   }
 }
-

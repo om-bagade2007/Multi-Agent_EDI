@@ -190,12 +190,22 @@ export const IncidentReportForm: React.FC<{ onReportSubmitted?: (incident: any) 
           )}
 
           <h3 className="text-xl font-bold text-white mb-1">
-            {submissionResult.status === 'VERIFIED'
+            {submissionResult.status === 'VERIFIED' ||
+            submissionResult.status === 'DISPATCHING' ||
+            submissionResult.status === 'IN_PROGRESS'
               ? 'Distress Report Verified & Dispatched!'
               : submissionResult.status === 'SUSPICIOUS'
               ? 'Report Queued for Dispatcher Review'
-              : 'Duplicate Incident Merged'}
+              : submissionResult.status === 'DUPLICATE'
+              ? 'Duplicate Active Incident Matched'
+              : 'Emergency Report Logged'}
           </h3>
+
+          {submissionResult.status === 'DUPLICATE' && (
+            <p className="text-xs text-blue-300 max-w-md mb-2">
+              An active emergency of the same category ({submissionResult.type?.replace(/_/g, ' ')}) is already in progress nearby. Your report has been linked to that response.
+            </p>
+          )}
 
           <p className="text-sm text-slate-400 max-w-md mb-6">
             Tracking Number:{' '}

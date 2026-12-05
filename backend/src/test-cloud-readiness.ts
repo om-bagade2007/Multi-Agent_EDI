@@ -153,7 +153,9 @@ async function runCloudReadinessTests() {
       })
     )
   );
-  await new Promise((r) => setTimeout(r, 500));
+  for (let i = 0; i < 40 && allocatedAmbIds.length < 3; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
   eventBus.unsubscribe(AgentEventType.RESOURCE_ALLOCATED, collector);
 
   const uniqueAmbIds = new Set(allocatedAmbIds);

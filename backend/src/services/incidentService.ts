@@ -22,6 +22,10 @@ export class IncidentService {
     );
 
     this.masterAgent.setCoverageMode(config.city.coverageMode);
+    this.masterAgent.setThresholds({
+      duplicateDistanceMeters: config.agentThresholds.duplicateDistanceMeters,
+      duplicateTimeWindowMinutes: config.agentThresholds.duplicateTimeWindowMinutes,
+    });
     this.masterAgent.setDatabaseDelegates({
       logDecision: (log) => disasterService.recordAgentLog(log),
       queryRecentIncidents: (sinceIso) => this.getRecentIncidentsForDuplicateCheck(sinceIso),
@@ -41,9 +45,10 @@ export class IncidentService {
    * so duplicate detection works across Cloud Run instances.
    */
   public async getRecentIncidentsForDuplicateCheck(sinceIso: string): Promise<Incident[]> {
+    const timePredicate = db.isPostgres() ? 'created_at >= ?' : 'datetime(created_at) >= datetime(?)';
     const rows = await db.query(
       `SELECT * FROM incidents
-       WHERE created_at >= ?
+       WHERE ${timePredicate}
          AND status NOT IN ('REJECTED', 'DUPLICATE', 'RESOLVED')
        ORDER BY created_at DESC
        LIMIT 200`,
@@ -221,12 +226,113 @@ export class IncidentService {
   }
 
   /**
-   * Retrieves active incidents
+   * Resolves an incident, releases assigned fleet units, restores parent station counts,
+   * records an audit trail entry, and clears it from active duplicate tracking.
+   */
+  public async resolveIncident(id: string, operatorId = 'operator-command'): Promise<Incident | null> {
+    const row = await db.queryOne('SELECT * FROM incidents WHERE id = ? OR tracking_number = ?', [id, id]);
+    if (!row) return null;
+
+    const now = new Date().toISOString();
+    await db.transaction(async (tx) => {
+      const [assignedAmbs, assignedPol, assignedFire] = await Promise.all([
+        tx.query<{ hospital_id: string }>('SELECT hospital_id FROM ambulances WHERE assigned_incident_id = ?', [row.id]),
+        tx.query<{ station_id: string }>('SELECT station_id FROM police_units WHERE assigned_incident_id = ?', [row.id]),
+        tx.query<{ station_id: string }>('SELECT station_id FROM fire_trucks WHERE assigned_incident_id = ?', [row.id]),
+      ]);
+
+      await tx.run("UPDATE incidents SET status = 'RESOLVED', resolved_at = ?, updated_at = ? WHERE id = ?", [
+        now,
+        now,
+        row.id,
+      ]);
+      await tx.run(
+        "UPDATE allocations SET status = 'COMPLETED', completed_at = ?, updated_at = ? WHERE incident_id = ? AND status NOT IN ('COMPLETED', 'CANCELLED', 'FAILED')",
+        [now, now, row.id]
+      );
+      await tx.run("UPDATE ambulances SET status = 'AVAILABLE', assigned_incident_id = NULL WHERE assigned_incident_id = ?", [
+        row.id,
+      ]);
+      await tx.run("UPDATE police_units SET status = 'AVAILABLE', assigned_incident_id = NULL WHERE assigned_incident_id = ?", [
+        row.id,
+      ]);
+      await tx.run("UPDATE fire_trucks SET status = 'AVAILABLE', assigned_incident_id = NULL WHERE assigned_incident_id = ?", [
+        row.id,
+      ]);
+      await tx.run("UPDATE disaster_teams SET status = 'AVAILABLE', assigned_incident_id = NULL WHERE assigned_incident_id = ?", [
+        row.id,
+      ]);
+
+      const countByKey = <T extends Record<string, string>>(items: T[], key: keyof T) => {
+        const counts = new Map<string, number>();
+        for (const item of items) {
+          const idVal = item[key];
+          if (idVal) counts.set(idVal, (counts.get(idVal) || 0) + 1);
+        }
+        return counts;
+      };
+
+      for (const [hospId, count] of countByKey(assignedAmbs, 'hospital_id').entries()) {
+        await tx.run(
+          `UPDATE hospitals
+           SET available_ambulances = CASE WHEN available_ambulances + ? > total_ambulances THEN total_ambulances ELSE available_ambulances + ? END
+           WHERE id = ?`,
+          [count, count, hospId]
+        );
+      }
+
+      for (const [stationId, count] of countByKey(assignedPol, 'station_id').entries()) {
+        await tx.run(
+          `UPDATE police_stations
+           SET available_units = CASE WHEN available_units + ? > total_units THEN total_units ELSE available_units + ? END
+           WHERE id = ?`,
+          [count, count, stationId]
+        );
+      }
+
+      for (const [stationId, count] of countByKey(assignedFire, 'station_id').entries()) {
+        await tx.run(
+          `UPDATE fire_stations
+           SET available_trucks = CASE WHEN available_trucks + ? > total_trucks THEN total_trucks ELSE available_trucks + ? END
+           WHERE id = ?`,
+          [count, count, stationId]
+        );
+      }
+
+      await tx.run(
+        `INSERT INTO audit_logs (id, user_email, action, resource_type, resource_id, status)
+         VALUES (?, ?, 'INCIDENT_RESOLVED', 'INCIDENT', ?, 'SUCCESS')`,
+        [`audit-resolve-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`, operatorId, row.id]
+      );
+    });
+
+    await eventBus.publish({
+      messageId: `msg-resolved-${Date.now()}`,
+      correlationId: row.id,
+      timestamp: now,
+      sender: 'MASTER',
+      recipient: 'BROADCAST',
+      eventType: AgentEventType.INCIDENT_RESOLVED,
+      priority: 2,
+      payload: { incidentId: row.id, trackingNumber: row.tracking_number, resolvedAt: now },
+    });
+
+    const updated = await db.queryOne('SELECT * FROM incidents WHERE id = ?', [row.id]);
+    return updated ? this.mapRowToIncident(updated) : null;
+  }
+
+  public resetCoordinatorState(): void {
+    this.masterAgent.resetState();
+  }
+
+  /**
+   * Retrieves incidents (with optional status or citizen reporter filters)
    */
   public async getIncidents(filters?: {
     status?: string;
     limit?: number;
     reporterUserId?: string;
+    reporterPhone?: string;
   }): Promise<Incident[]> {
     let sql = 'SELECT * FROM incidents';
     const conditions: string[] = [];
@@ -238,8 +344,14 @@ export class IncidentService {
     }
 
     if (filters?.reporterUserId) {
-      conditions.push('reporter_user_id = ?');
-      params.push(filters.reporterUserId);
+      const cleanPhone = filters.reporterPhone?.trim() || '';
+      if (cleanPhone) {
+        conditions.push('(reporter_user_id = ? OR (reporter_user_id IS NULL AND reporter_phone = ?))');
+        params.push(filters.reporterUserId, cleanPhone);
+      } else {
+        conditions.push('reporter_user_id = ?');
+        params.push(filters.reporterUserId);
+      }
     }
 
     if (conditions.length > 0) {
@@ -331,6 +443,7 @@ export class IncidentService {
   private mapRowToIncident(row: any): Incident {
     const mediaUrls = db.parseJson<string[]>(row.media_urls, []);
     const activatedAgents = db.parseJson<any[]>(row.activated_agents, []);
+    const toIso = (val: any) => (val instanceof Date ? val.toISOString() : val);
 
     return {
       id: row.id,
@@ -357,9 +470,9 @@ export class IncidentService {
       status: row.status,
       confidenceScore: Number(row.confidence_score),
       activatedAgents,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-      resolvedAt: row.resolved_at,
+      createdAt: toIso(row.created_at),
+      updatedAt: toIso(row.updated_at),
+      resolvedAt: toIso(row.resolved_at),
     };
   }
 }

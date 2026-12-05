@@ -91,16 +91,22 @@ class ApiClient implements AegisApi {
     required String baseUrl,
     http.Client? client,
     SessionStore? sessionStore,
-  }) : _baseUrl = _normalizeBaseUrl(baseUrl),
+  }) : _defaultBaseUrl = _normalizeBaseUrl(baseUrl),
+       _baseUrl = _normalizeBaseUrl(baseUrl),
        _client = client ?? http.Client(),
        _sessionStore = sessionStore ?? const SecureSessionStore() {
     _configurationLoaded = _restoreBaseUrl();
   }
 
+  static const String defaultRenderBaseUrl =
+      'https://aegis-backend-s1fu.onrender.com';
+
+  final String _defaultBaseUrl;
   String _baseUrl;
   final http.Client _client;
   final SessionStore _sessionStore;
   late final Future<void> _configurationLoaded;
+  Future<bool>? _refreshInFlight;
 
   static String _normalizeBaseUrl(String value) {
     final trimmed = value.trim().replaceFirst(RegExp(r'/+$'), '');
@@ -122,11 +128,27 @@ class ApiClient implements AegisApi {
     try {
       final savedUrl = await _sessionStore.readApiBaseUrl();
       if (savedUrl != null && savedUrl.trim().isNotEmpty) {
-        _baseUrl = _normalizeBaseUrl(savedUrl);
+        final normalized = _normalizeBaseUrl(savedUrl);
+        // If built for Render cloud, clear legacy unreachable local/LAN overrides cleanly if Render was selected default
+        if (_defaultBaseUrl == defaultRenderBaseUrl && _isLocalOrPrivateUrl(normalized)) {
+          _baseUrl = defaultRenderBaseUrl;
+          await _sessionStore.writeApiBaseUrl(defaultRenderBaseUrl);
+        } else {
+          _baseUrl = normalized;
+        }
       }
     } catch (_) {
       // Keep default baseUrl if persisted URL is unavailable or unreadable.
     }
+  }
+
+  static bool _isLocalOrPrivateUrl(String url) {
+    final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+    return host == 'localhost' ||
+        host == '127.0.0.1' ||
+        host == '10.0.2.2' ||
+        host.startsWith('192.168.') ||
+        host.startsWith('10.');
   }
 
   @override
@@ -148,12 +170,99 @@ class ApiClient implements AegisApi {
     await _request('/api/health');
   }
 
+  static bool _isJwtExpiredOrExpiringSoon(String token) {
+    final parts = token.split('.');
+    if (parts.length != 3) return false;
+    try {
+      final normalized = base64Url.normalize(parts[1]);
+      final decoded = jsonDecode(utf8.decode(base64Url.decode(normalized)));
+      if (decoded is! Map<String, dynamic>) return false;
+      final exp = decoded['exp'];
+      if (exp is! num) return false;
+      final nowSec = DateTime.now().millisecondsSinceEpoch / 1000.0;
+      return nowSec >= (exp.toDouble() - 45);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _tryRefreshAccessToken() async {
+    if (_refreshInFlight != null) {
+      return _refreshInFlight!;
+    }
+    final completer = Completer<bool>();
+    _refreshInFlight = completer.future;
+
+    try {
+      final rawJson = await _sessionStore.readSessionJson();
+      if (rawJson == null || rawJson.isEmpty) {
+        completer.complete(false);
+        return false;
+      }
+      final parsed = jsonDecode(rawJson);
+      if (parsed is! Map<String, dynamic>) {
+        completer.complete(false);
+        return false;
+      }
+      final refreshToken = jsonString(parsed['refreshToken']);
+      if (refreshToken.isEmpty) {
+        completer.complete(false);
+        return false;
+      }
+
+      final uri = Uri.parse('$_baseUrl/api/auth/refresh');
+      final response = await _client
+          .post(
+            uri,
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode({'refreshToken': refreshToken}),
+          )
+          .timeout(const Duration(seconds: 60));
+
+      if (response.statusCode < 200 || response.statusCode >= 300 || response.body.isEmpty) {
+        completer.complete(false);
+        return false;
+      }
+
+      final data = jsonDecode(response.body);
+      if (data is! Map<String, dynamic>) {
+        completer.complete(false);
+        return false;
+      }
+
+      final newAccess = jsonString(data['accessToken']);
+      final newRefresh = jsonString(data['refreshToken'], refreshToken);
+      if (newAccess.isEmpty) {
+        completer.complete(false);
+        return false;
+      }
+
+      await _sessionStore.writeToken(newAccess);
+      await _sessionStore.writeSessionJson(
+        jsonEncode({
+          ...parsed,
+          'accessToken': newAccess,
+          'refreshToken': newRefresh,
+        }),
+      );
+      completer.complete(true);
+      return true;
+    } catch (_) {
+      completer.complete(false);
+      return false;
+    } finally {
+      _refreshInFlight = null;
+    }
+  }
+
   Future<JsonMap> _request(
     String path, {
     String method = 'GET',
     JsonMap? body,
     bool authenticated = false,
     bool attachOptionalToken = false,
+    bool allowRefreshRetry = true,
+    bool allowRenderFallback = true,
   }) async {
     await _configurationLoaded;
     final headers = <String, String>{'Content-Type': 'application/json'};
@@ -163,6 +272,12 @@ class ApiClient implements AegisApi {
         token = await _sessionStore.readToken();
       } catch (_) {
         token = null;
+      }
+      if (token != null && token.isNotEmpty && _isJwtExpiredOrExpiringSoon(token)) {
+        final refreshed = await _tryRefreshAccessToken();
+        if (refreshed) {
+          token = await _sessionStore.readToken();
+        }
       }
       if (authenticated && (token == null || token.isEmpty)) {
         throw const ApiException('Please sign in again to continue.');
@@ -182,7 +297,25 @@ class ApiClient implements AegisApi {
       final response = await _client
           .send(request)
           .then(http.Response.fromStream)
-          .timeout(const Duration(seconds: 15));
+          .timeout(const Duration(seconds: 60));
+
+      if (response.statusCode == 401 &&
+          allowRefreshRetry &&
+          (authenticated || attachOptionalToken)) {
+        final refreshed = await _tryRefreshAccessToken();
+        if (refreshed) {
+          return await _request(
+            path,
+            method: method,
+            body: body,
+            authenticated: authenticated,
+            attachOptionalToken: attachOptionalToken,
+            allowRefreshRetry: false,
+            allowRenderFallback: allowRenderFallback,
+          );
+        }
+      }
+
       final Object? decoded = response.body.isEmpty
           ? <String, dynamic>{}
           : jsonDecode(response.body);
@@ -214,21 +347,55 @@ class ApiClient implements AegisApi {
     } on ApiException {
       rethrow;
     } on TimeoutException {
+      if (allowRenderFallback && _defaultBaseUrl == defaultRenderBaseUrl && _baseUrl != defaultRenderBaseUrl) {
+        _baseUrl = defaultRenderBaseUrl;
+        await _sessionStore.writeApiBaseUrl(defaultRenderBaseUrl);
+        return _request(
+          path,
+          method: method,
+          body: body,
+          authenticated: authenticated,
+          attachOptionalToken: attachOptionalToken,
+          allowRefreshRetry: allowRefreshRetry,
+          allowRenderFallback: false,
+        );
+      }
       throw ApiException(
-        'Connection to $_baseUrl timed out. Check that the backend is running '
-        'and the phone can reach this address. Change it in Server settings if '
-        'you are using a physical phone.',
+        'Connection to $_baseUrl timed out while waking up the server. Please try again in a few seconds.',
       );
     } on SocketException {
+      if (allowRenderFallback && _defaultBaseUrl == defaultRenderBaseUrl && _baseUrl != defaultRenderBaseUrl) {
+        _baseUrl = defaultRenderBaseUrl;
+        await _sessionStore.writeApiBaseUrl(defaultRenderBaseUrl);
+        return _request(
+          path,
+          method: method,
+          body: body,
+          authenticated: authenticated,
+          attachOptionalToken: attachOptionalToken,
+          allowRefreshRetry: allowRefreshRetry,
+          allowRenderFallback: false,
+        );
+      }
       throw ApiException(
-        'Cannot connect to $_baseUrl. Start the backend and use your computer’s '
-        'LAN IP on a physical phone (10.0.2.2 only works in an Android emulator).',
+        'Cannot reach $_baseUrl right now. Check your internet connection and retry.',
       );
     } on http.ClientException {
+      if (allowRenderFallback && _defaultBaseUrl == defaultRenderBaseUrl && _baseUrl != defaultRenderBaseUrl) {
+        _baseUrl = defaultRenderBaseUrl;
+        await _sessionStore.writeApiBaseUrl(defaultRenderBaseUrl);
+        return _request(
+          path,
+          method: method,
+          body: body,
+          authenticated: authenticated,
+          attachOptionalToken: attachOptionalToken,
+          allowRefreshRetry: allowRefreshRetry,
+          allowRenderFallback: false,
+        );
+      }
       throw ApiException(
-        'Cannot connect to $_baseUrl. Start the backend. On a physical phone, '
-        '10.0.2.2 is not your computer; set the computer’s LAN IP or use '
-        'adb reverse in Server settings.',
+        'Cannot connect to $_baseUrl. Check your internet connection and try again.',
       );
     } on FormatException {
       throw const ApiException('The server returned an invalid response.');
@@ -350,8 +517,16 @@ class ApiClient implements AegisApi {
     String? reporterPhone,
   }) async {
     String? token;
+    String sessionUserId = '';
     try {
       token = await _sessionStore.readToken();
+      final rawJson = await _sessionStore.readSessionJson();
+      if (rawJson != null && rawJson.isNotEmpty) {
+        final parsed = jsonDecode(rawJson);
+        if (parsed is Map<String, dynamic>) {
+          sessionUserId = jsonString(asJsonMap(parsed['user'])['id']);
+        }
+      }
     } catch (_) {
       token = null;
     }
@@ -382,7 +557,8 @@ class ApiClient implements AegisApi {
             'name': reporterName!.trim(),
           if (reporterPhone?.trim().isNotEmpty ?? false)
             'phone': reporterPhone!.trim(),
-          'isRegisteredUser': token != null && token.isNotEmpty,
+          if (sessionUserId.isNotEmpty) 'userId': sessionUserId,
+          'isRegisteredUser': (token != null && token.isNotEmpty) || sessionUserId.isNotEmpty,
         },
         'submittedVia': 'MOBILE_APP',
       },

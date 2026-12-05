@@ -1,5 +1,6 @@
 import { db } from '../db/index.js';
 import { eventBus } from './eventBus.js';
+import { routingService, persistAllocationRecord } from './routingService.js';
 import {
   PoliceUnit,
   FireTruck,
@@ -27,12 +28,18 @@ export class DispatchService {
     this.policeAgent.setDatabaseDelegates({
       queryPoliceUnits: () => this.getAllPoliceUnits(),
       assignPoliceUnit: (unitId, incidentId) => this.assignPoliceUnit(unitId, incidentId),
+      resolveRoadRoute: (sLat, sLng, eLat, eLng, type) =>
+        routingService.getRoadRoute(sLat, sLng, eLat, eLng, type || 'POLICE_UNIT'),
+      recordAllocation: (input) => persistAllocationRecord(input),
     });
 
     // Wire up database delegates for Fire Agent
     this.fireAgent.setDatabaseDelegates({
       queryFireTrucks: () => this.getAllFireTrucks(),
       assignFireTruck: (truckId, incidentId) => this.assignFireTruck(truckId, incidentId),
+      resolveRoadRoute: (sLat, sLng, eLat, eLng, type) =>
+        routingService.getRoadRoute(sLat, sLng, eLat, eLng, type || 'FIRE_TRUCK'),
+      recordAllocation: (input) => persistAllocationRecord(input),
     });
 
     this.policeAgent.start().catch((err) => console.error('[DispatchService] Police Agent start failed:', err));

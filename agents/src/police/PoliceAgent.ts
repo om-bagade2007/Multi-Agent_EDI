@@ -15,6 +15,8 @@ import {
   PoliceUnit,
   PoliceUnitType,
   RouteWaypoint,
+  RoadRouteResolver,
+  AllocationRecorder,
 } from '@emergency/shared';
 
 export interface PoliceDispatchRequirement {
@@ -33,11 +35,15 @@ export interface SelectedPoliceUnitMatch {
 export interface PoliceAgentDelegates {
   queryPoliceUnits?: () => Promise<PoliceUnit[]> | PoliceUnit[];
   assignPoliceUnit?: (unitId: string, incidentId: string) => Promise<boolean> | boolean;
+  resolveRoadRoute?: RoadRouteResolver;
+  recordAllocation?: AllocationRecorder;
 }
 
 export class PoliceAgent extends BaseAgent {
   private dbQueryPoliceUnits?: () => Promise<PoliceUnit[]> | PoliceUnit[];
   private dbAssignPoliceUnit?: (unitId: string, incidentId: string) => Promise<boolean> | boolean;
+  private dbResolveRoadRoute?: RoadRouteResolver;
+  private dbRecordAllocation?: AllocationRecorder;
 
   constructor(
     publisher: AgentBusPublisher,
@@ -48,12 +54,16 @@ export class PoliceAgent extends BaseAgent {
     if (delegates) {
       this.dbQueryPoliceUnits = delegates.queryPoliceUnits;
       this.dbAssignPoliceUnit = delegates.assignPoliceUnit;
+      this.dbResolveRoadRoute = delegates.resolveRoadRoute;
+      this.dbRecordAllocation = delegates.recordAllocation;
     }
   }
 
-  public setDatabaseDelegates(delegates: Required<PoliceAgentDelegates>) {
+  public setDatabaseDelegates(delegates: PoliceAgentDelegates) {
     this.dbQueryPoliceUnits = delegates.queryPoliceUnits;
     this.dbAssignPoliceUnit = delegates.assignPoliceUnit;
+    this.dbResolveRoadRoute = delegates.resolveRoadRoute;
+    this.dbRecordAllocation = delegates.recordAllocation;
   }
 
   protected registerEventSubscriptions(): void {
@@ -213,7 +223,7 @@ export class PoliceAgent extends BaseAgent {
           vehicleNumber: 'MH-12-PL-0111',
           type: 'RAPID_RESPONSE',
           status: 'AVAILABLE',
-          location: { latitude: 18.5196, longitude: 73.8791 },
+          location: { latitude: 18.5255, longitude: 73.8766 },
           officers: ['Officer Deshmukh', 'Officer Patil'],
           updatedAt: new Date().toISOString(),
         },
@@ -224,7 +234,7 @@ export class PoliceAgent extends BaseAgent {
           vehicleNumber: 'MH-12-PL-0112',
           type: 'PATROL',
           status: 'AVAILABLE',
-          location: { latitude: 18.525, longitude: 73.865 },
+          location: { latitude: 18.5262, longitude: 73.8758 },
           officers: ['Officer Kadam'],
           updatedAt: new Date().toISOString(),
         },
@@ -235,7 +245,7 @@ export class PoliceAgent extends BaseAgent {
           vehicleNumber: 'MH-12-PL-0441',
           type: 'SUPERVISOR',
           status: 'AVAILABLE',
-          location: { latitude: 18.4989, longitude: 73.8587 },
+          location: { latitude: 18.500792, longitude: 73.859159 },
           officers: ['Lt. Shinde'],
           updatedAt: new Date().toISOString(),
         },
@@ -246,7 +256,7 @@ export class PoliceAgent extends BaseAgent {
           vehicleNumber: 'MH-12-PL-0331',
           type: 'TRAFFIC',
           status: 'AVAILABLE',
-          location: { latitude: 18.5034, longitude: 73.8115 },
+          location: { latitude: 18.506629, longitude: 73.802475 },
           officers: ['Officer Gaikwad'],
           updatedAt: new Date().toISOString(),
         },
@@ -298,9 +308,51 @@ export class PoliceAgent extends BaseAgent {
       return;
     }
 
+    if (this.dbResolveRoadRoute) {
+      await Promise.all(
+        claimedMatches.map(async (m) => {
+          try {
+            const road = await this.dbResolveRoadRoute!(
+              m.unit.location.latitude,
+              m.unit.location.longitude,
+              location.latitude,
+              location.longitude,
+              'POLICE_UNIT'
+            );
+            if (road?.waypoints?.length >= 2) {
+              m.routeWaypoints = road.waypoints;
+              m.distanceKm = road.distanceKm;
+              m.etaMinutes = road.durationMinutes;
+            }
+          } catch (err: any) {
+            console.warn(`[Police Agent] Road route lookup failed for ${m.unit.callSign}: ${err?.message || err}`);
+          }
+        })
+      );
+    }
+
     // Lead unit represents the primary CAD unit
     const leadMatch = claimedMatches[0];
     const dispatchedCallSigns = claimedMatches.map((m) => `${m.unit.callSign} (${m.unit.type})`).join(', ');
+
+    if (this.dbRecordAllocation) {
+      await Promise.all(
+        claimedMatches.map((m, idx) =>
+          this.dbRecordAllocation!({
+            id: `alloc-pol-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 6)}`,
+            incidentId,
+            resourceKind: 'POLICE_UNIT',
+            resourceId: m.unit.id,
+            agentRole: 'POLICE',
+            status: 'DISPATCHED',
+            distanceKm: Number(m.distanceKm.toFixed(2)),
+            estimatedArrivalMinutes: m.etaMinutes,
+            routeGeometry: m.routeWaypoints,
+            notes: `${requirements.tacticalNotes} Unit: ${m.unit.callSign} (${m.unit.type}).`,
+          })
+        )
+      );
+    }
 
     this.allocatedResourcesCount += claimedMatches.length;
 

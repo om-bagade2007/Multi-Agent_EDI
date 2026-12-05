@@ -56,7 +56,7 @@ export const api = {
   },
 
   async getIncidents() {
-    return getCollection('/incidents', 'incidents', 'Failed to fetch incidents');
+    return getCollection('/incidents?limit=200', 'incidents', 'Failed to fetch incidents');
   },
 
   async getReviewQueue() {
@@ -94,6 +94,16 @@ export const api = {
       body: JSON.stringify({ notes, operator: 'admin@aegis.gov' }),
     });
     if (!res.ok) throw new Error('Failed to force escalate incident');
+    return res.json();
+  },
+
+  async resolveIncident(id: string, operator?: string) {
+    const res = await apiFetch(`${API_BASE}/admin/incidents/${id}/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operator: operator || 'admin@aegis.gov' }),
+    });
+    if (!res.ok) throw new Error('Failed to resolve incident');
     return res.json();
   },
 

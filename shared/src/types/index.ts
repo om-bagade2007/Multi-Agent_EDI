@@ -303,6 +303,39 @@ export interface RouteWaypoint {
   timestamp?: string;
 }
 
+export interface RoadRouteResult {
+  waypoints: RouteWaypoint[];
+  distanceKm: number;
+  durationMinutes: number;
+  provider?: string;
+}
+
+export type RoadRouteVehicleType = 'AMBULANCE' | 'POLICE_UNIT' | 'FIRE_TRUCK' | 'DISASTER_TEAM';
+
+export type RoadRouteResolver = (
+  startLat: number,
+  startLng: number,
+  endLat: number,
+  endLng: number,
+  vehicleType?: RoadRouteVehicleType
+) => Promise<RoadRouteResult>;
+
+export interface AllocationPersistInput {
+  id?: string;
+  incidentId: string;
+  resourceKind: ResourceKind;
+  resourceId: string;
+  agentRole: AgentRole;
+  status?: AllocationStatus;
+  distanceKm: number;
+  estimatedArrivalMinutes: number;
+  routeGeometry?: RouteWaypoint[];
+  destinationHospitalId?: string;
+  notes?: string;
+}
+
+export type AllocationRecorder = (input: AllocationPersistInput) => Promise<void>;
+
 export interface Allocation {
   id: string;
   incidentId: string;

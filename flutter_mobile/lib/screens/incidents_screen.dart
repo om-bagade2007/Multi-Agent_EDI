@@ -247,9 +247,11 @@ class _IncidentDetailScreenState extends State<IncidentDetailScreen> {
                         leading: const Icon(Icons.emergency),
                         title: Text(
                           jsonString(
-                            allocation['resourceKind'],
+                            allocation['resourceKind'] ??
+                                allocation['resource_kind'],
                             jsonString(
-                              allocation['resourceId'],
+                              allocation['resourceId'] ??
+                                  allocation['resource_id'],
                               'Emergency Unit',
                             ),
                           ),

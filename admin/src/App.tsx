@@ -191,6 +191,7 @@ export default function App() {
     socket.on('agent_event', refreshAfterEvent);
     socket.on('INCIDENT_CREATED', refreshAfterEvent);
     socket.on('INCIDENT_VERIFIED', refreshAfterEvent);
+    socket.on('INCIDENT_RESOLVED', refreshAfterEvent);
     socket.on('INCIDENT_STATUS_CHANGED', refreshAfterEvent);
     socket.on('ALLOCATION_UPDATED', refreshAfterEvent);
     socket.on('AGENT_STATUS_CHANGED', refreshAfterEvent);
@@ -284,6 +285,16 @@ export default function App() {
       alert('Incident escalated to Disaster Agent with priority mobilization.');
     } catch (err: any) {
       alert(`Error escalating incident: ${err.message}`);
+    }
+  };
+
+  const handleResolveIncident = async (incidentId: string) => {
+    try {
+      await api.resolveIncident(incidentId, currentUser?.email || 'admin@aegis.gov');
+      setInspectIncident((prev: any) => (prev?.id === incidentId ? null : prev));
+      await fetchCoreData();
+    } catch (err: any) {
+      alert(`Error resolving incident: ${err.message}`);
     }
   };
 
@@ -480,6 +491,7 @@ export default function App() {
               onResumeAgent={handleResumeAgent}
               onSelectIncident={(inc) => setInspectIncident(inc)}
               onForceEscalate={(inc) => handleForceEscalate(inc.id, 'Escalated from Command Center HUD')}
+              onResolveIncident={(inc) => handleResolveIncident(inc.id)}
             />
           )}
 
@@ -607,7 +619,15 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex justify-end pt-3 border-t border-slate-800">
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+              {!['RESOLVED', 'REJECTED', 'DUPLICATE'].includes(inspectIncident.status) && (
+                <button
+                  onClick={() => handleResolveIncident(inspectIncident.id)}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-all"
+                >
+                  Resolve &amp; Archive
+                </button>
+              )}
               <button
                 onClick={() => setInspectIncident(null)}
                 className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold"

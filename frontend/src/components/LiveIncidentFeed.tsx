@@ -72,6 +72,12 @@ export const LiveIncidentFeed: React.FC = () => {
       );
     });
 
+    socket.on('INCIDENT_RESOLVED', (envelope: any) => {
+      const incidentId = envelope?.payload?.incidentId || envelope?.correlationId;
+      if (!incidentId) return;
+      setIncidents((prev) => prev.map((inc) => (inc.id === incidentId ? { ...inc, status: 'RESOLVED' } : inc)));
+    });
+
     return () => {
       socket.disconnect();
     };
@@ -81,6 +87,8 @@ export const LiveIncidentFeed: React.FC = () => {
     switch (status) {
       case 'VERIFIED':
         return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">VERIFIED</span>;
+      case 'RESOLVED':
+        return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">RESOLVED</span>;
       case 'SUSPICIOUS':
         return <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30">REVIEW REQUIRED</span>;
       case 'DUPLICATE':

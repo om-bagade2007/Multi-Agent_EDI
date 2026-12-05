@@ -123,15 +123,30 @@ async function runPhase6Tests() {
   console.log(`  [PASS] Catastrophic crisis verified by Master Agent. Parallel activated agents: [${simIncident.activatedAgents.join(', ')}]`);
 
   // Allow async event bus handlers across Hospital, Police, Fire, and Disaster agents to complete dispatching
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  let activeMissions = await dispatchService.getActiveMissions();
+  let currentMission = activeMissions.find((m) => m.incident.id === simIncident.id);
+  for (
+    let i = 0;
+    i < 40 &&
+    !(
+      currentMission &&
+      currentMission.dispatchedFleet.ambulances.length >= 1 &&
+      currentMission.dispatchedFleet.policeUnits.length >= 2 &&
+      currentMission.dispatchedFleet.fireTrucks.length >= 2 &&
+      currentMission.allocations.length >= 4
+    );
+    i++
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    activeMissions = await dispatchService.getActiveMissions();
+    currentMission = activeMissions.find((m) => m.incident.id === simIncident.id);
+  }
 
   // ---------------------------------------------------------------------------
   // 3. Testing Active CAD Mission & Dispatched Fleet Composition
   // ---------------------------------------------------------------------------
   console.log('\n--- 3. Testing Active CAD Mission & Dispatched Fleet Telemetry ---');
 
-  const activeMissions = await dispatchService.getActiveMissions();
-  const currentMission = activeMissions.find((m) => m.incident.id === simIncident.id);
   assert.ok(currentMission, 'Active mission must be tracked for simulation incident');
 
   assert.ok(currentMission.dispatchedFleet.ambulances.length >= 1, 'Ambulance dispatched to simulated crisis');

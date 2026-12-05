@@ -104,14 +104,29 @@ export const LiveSimulationMap: React.FC = () => {
     return bearing;
   };
 
-  // Interpolate position along waypoint sequence
+  // Cumulative Haversine distance interpolation along a road polyline
+  const haversineKm = (lat1: number, lng1: number, lat2: number, lng2: number): number => {
+    const toRad = (deg: number) => (deg * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  };
+
   const interpolatePosition = (
     waypoints: { lat: number; lng: number }[],
     progress: number
   ): { lat: number; lng: number; bearing: number } => {
     if (waypoints.length === 0) return { lat: 18.5204, lng: 73.8567, bearing: 0 };
     if (waypoints.length === 1 || progress <= 0) {
-      return { lat: waypoints[0].lat, lng: waypoints[0].lng, bearing: 0 };
+      const next = waypoints[1] || waypoints[0];
+      return {
+        lat: waypoints[0].lat,
+        lng: waypoints[0].lng,
+        bearing: waypoints.length > 1 ? calculateBearing(waypoints[0].lat, waypoints[0].lng, next.lat, next.lng) : 0,
+      };
     }
     if (progress >= 1) {
       const last = waypoints[waypoints.length - 1];
@@ -119,18 +134,90 @@ export const LiveSimulationMap: React.FC = () => {
       return { lat: last.lat, lng: last.lng, bearing: calculateBearing(prev.lat, prev.lng, last.lat, last.lng) };
     }
 
-    const totalSegments = waypoints.length - 1;
-    const segmentIndex = Math.min(Math.floor(progress * totalSegments), totalSegments - 1);
-    const segmentProgress = (progress * totalSegments) - segmentIndex;
+    const cumulative: number[] = [0];
+    let totalDistance = 0;
+    for (let i = 0; i < waypoints.length - 1; i++) {
+      totalDistance += haversineKm(waypoints[i].lat, waypoints[i].lng, waypoints[i + 1].lat, waypoints[i + 1].lng);
+      cumulative.push(totalDistance);
+    }
+
+    if (totalDistance <= 0.0001) {
+      return { lat: waypoints[0].lat, lng: waypoints[0].lng, bearing: 0 };
+    }
+
+    const targetDist = progress * totalDistance;
+    let segmentIndex = 0;
+    while (segmentIndex < waypoints.length - 2 && cumulative[segmentIndex + 1] < targetDist) {
+      segmentIndex++;
+    }
+
+    const segStartDist = cumulative[segmentIndex];
+    const segLen = Math.max(1e-9, cumulative[segmentIndex + 1] - segStartDist);
+    const segmentProgress = Math.max(0, Math.min(1, (targetDist - segStartDist) / segLen));
 
     const p1 = waypoints[segmentIndex];
     const p2 = waypoints[segmentIndex + 1];
 
-    const lat = p1.lat + (p2.lat - p1.lat) * segmentProgress;
-    const lng = p1.lng + (p2.lng - p1.lng) * segmentProgress;
-    const bearing = calculateBearing(p1.lat, p1.lng, p2.lat, p2.lng);
+    return {
+      lat: p1.lat + (p2.lat - p1.lat) * segmentProgress,
+      lng: p1.lng + (p2.lng - p1.lng) * segmentProgress,
+      bearing: calculateBearing(p1.lat, p1.lng, p2.lat, p2.lng),
+    };
+  };
 
-    return { lat, lng, bearing };
+  // Enrich legacy or incomplete (<4 pt) routes with real OSRM road geometry via backend proxy
+  const enrichRouteGeometry = async (
+    unitKey: string,
+    startLat: number,
+    startLng: number,
+    endLat: number,
+    endLng: number,
+    vehicleType: SimulatedUnit['kind']
+  ) => {
+    try {
+      const qs = new URLSearchParams({
+        startLat: String(startLat),
+        startLng: String(startLng),
+        endLat: String(endLat),
+        endLng: String(endLng),
+        vehicleType,
+      });
+      const res = await fetch(buildApiUrl(`/api/proxy/routing?${qs.toString()}`));
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!Array.isArray(data.waypoints) || data.waypoints.length < 2) return;
+
+      const roadPoints = data.waypoints.map((w: any) => ({
+        lat: Number(w.lat ?? w.latitude),
+        lng: Number(w.lng ?? w.longitude),
+      }));
+
+      setSimulatedUnits((prev) =>
+        prev.map((u) => {
+          if (`${u.incidentId}:${u.id}` !== unitKey) return u;
+          const pos = interpolatePosition(roadPoints, u.currentProgress);
+          return {
+            ...u,
+            waypoints: roadPoints,
+            currentLat: pos.lat,
+            currentLng: pos.lng,
+            bearing: pos.bearing,
+          };
+        })
+      );
+    } catch {
+      // Keep fallback route quietly if proxy unreachable
+    }
+  };
+
+  const normalizeRoutePoints = (geom: any): { lat: number; lng: number }[] => {
+    if (!Array.isArray(geom)) return [];
+    return geom
+      .map((pt: any) => ({
+        lat: Number(pt?.lat ?? pt?.latitude),
+        lng: Number(pt?.lng ?? pt?.longitude),
+      }))
+      .filter((pt) => Number.isFinite(pt.lat) && Number.isFinite(pt.lng));
   };
 
   // 1. Fetch initial simulation state
@@ -142,6 +229,9 @@ export const LiveSimulationMap: React.FC = () => {
       }
       const data = await res.json();
       setSimState(data);
+      setSelectedIncident((prev: any) =>
+        prev && !data.incidents?.some((inc: any) => inc.id === prev.id) ? null : prev
+      );
       setBackendError(null);
       extractUnitsFromMissions(data.activeMissions || []);
       setLoading(false);
@@ -152,115 +242,165 @@ export const LiveSimulationMap: React.FC = () => {
     }
   };
 
-  // Transform active missions into moving simulated units
+  // Transform active missions into moving simulated units (preserving ongoing route progress)
   const extractUnitsFromMissions = (missions: any[]) => {
-    const units: SimulatedUnit[] = [];
+    const pendingRoadEnrichments: Array<{
+      key: string;
+      startLat: number;
+      startLng: number;
+      endLat: number;
+      endLng: number;
+      kind: SimulatedUnit['kind'];
+    }> = [];
+
+    const draftUnits: SimulatedUnit[] = [];
+
+    const registerUnit = (params: {
+      id: string;
+      callSign: string;
+      kind: SimulatedUnit['kind'];
+      inc: any;
+      allocations: any[];
+      startLat: number;
+      startLng: number;
+      speedMultiplier: number;
+      roleMatch?: string;
+    }) => {
+      const { id, callSign, kind, inc, allocations, startLat, startLng, speedMultiplier, roleMatch } = params;
+      const alloc =
+        allocations.find((a: any) => a.resource_id === id) ||
+        (roleMatch ? allocations.find((a: any) => a.agent_role === roleMatch) : undefined);
+
+      const savedRoute = normalizeRoutePoints(alloc?.route_geometry);
+      const rawCoords =
+        savedRoute.length >= 2
+          ? savedRoute
+          : [
+              { lat: startLat, lng: startLng },
+              { lat: inc.location.latitude, lng: inc.location.longitude },
+            ];
+
+      if (savedRoute.length < 4 && Math.abs(startLat - inc.location.latitude) + Math.abs(startLng - inc.location.longitude) > 0.0005) {
+        pendingRoadEnrichments.push({
+          key: `${inc.id}:${id}`,
+          startLat,
+          startLng,
+          endLat: inc.location.latitude,
+          endLng: inc.location.longitude,
+          kind,
+        });
+      }
+
+      draftUnits.push({
+        id,
+        callSign,
+        kind,
+        incidentId: inc.id,
+        incidentTracking: inc.trackingNumber,
+        waypoints: rawCoords,
+        currentProgress: 0,
+        currentLat: rawCoords[0].lat,
+        currentLng: rawCoords[0].lng,
+        bearing:
+          rawCoords.length > 1
+            ? calculateBearing(rawCoords[0].lat, rawCoords[0].lng, rawCoords[1].lat, rawCoords[1].lng)
+            : 0,
+        status: 'EN_ROUTE',
+        speedMultiplier,
+      });
+    };
 
     missions.forEach((mission: any) => {
       const inc = mission.incident;
       const allocations = mission.allocations || [];
 
-      // Ambulances
       (mission.dispatchedFleet?.ambulances || []).forEach((amb: any, idx: number) => {
-        const alloc = allocations.find((a: any) => a.resource_id === amb.id) || allocations[0];
-        const rawCoords = alloc?.route_geometry || [
-          { lat: amb.latitude || 18.5312, lng: amb.longitude || 73.8445 },
-          { lat: (amb.latitude || 18.5312) + (inc.location.latitude - (amb.latitude || 18.5312)) * 0.5, lng: (amb.longitude || 73.8445) + (inc.location.longitude - (amb.longitude || 73.8445)) * 0.5 },
-          { lat: inc.location.latitude, lng: inc.location.longitude },
-        ];
-
-        units.push({
+        registerUnit({
           id: amb.id,
           callSign: amb.call_sign || `AMB-${idx + 1}`,
           kind: 'AMBULANCE',
-          incidentId: inc.id,
-          incidentTracking: inc.trackingNumber,
-          waypoints: rawCoords,
-          currentProgress: 0.1 + (idx * 0.15),
-          currentLat: rawCoords[0].lat,
-          currentLng: rawCoords[0].lng,
-          bearing: 0,
-          status: 'EN_ROUTE',
+          inc,
+          allocations,
+          startLat: Number(amb.latitude ?? 18.525143),
+          startLng: Number(amb.longitude ?? 73.869566),
           speedMultiplier: 1.0,
+          roleMatch: 'HOSPITAL',
         });
       });
 
-      // Police Units
       (mission.dispatchedFleet?.policeUnits || []).forEach((police: any, idx: number) => {
-        const alloc = allocations.find((a: any) => a.resource_id === police.id) || allocations[0];
-        const rawCoords = alloc?.route_geometry || [
-          { lat: police.latitude || 18.5301, lng: police.longitude || 73.8504 },
-          { lat: (police.latitude || 18.5301) + (inc.location.latitude - (police.latitude || 18.5301)) * 0.5, lng: (police.longitude || 73.8504) + (inc.location.longitude - (police.longitude || 73.8504)) * 0.5 },
-          { lat: inc.location.latitude, lng: inc.location.longitude },
-        ];
-
-        units.push({
+        registerUnit({
           id: police.id,
           callSign: police.call_sign || `PATROL-${idx + 1}`,
           kind: 'POLICE_UNIT',
-          incidentId: inc.id,
-          incidentTracking: inc.trackingNumber,
-          waypoints: rawCoords,
-          currentProgress: 0.2 + (idx * 0.12),
-          currentLat: rawCoords[0].lat,
-          currentLng: rawCoords[0].lng,
-          bearing: 0,
-          status: 'EN_ROUTE',
+          inc,
+          allocations,
+          startLat: Number(police.latitude ?? 18.5255),
+          startLng: Number(police.longitude ?? 73.8766),
           speedMultiplier: 1.15,
+          roleMatch: 'POLICE',
         });
       });
 
-      // Fire Trucks
       (mission.dispatchedFleet?.fireTrucks || []).forEach((truck: any, idx: number) => {
-        const alloc = allocations.find((a: any) => a.resource_id === truck.id) || allocations[0];
-        const rawCoords = alloc?.route_geometry || [
-          { lat: truck.latitude || 18.5322, lng: truck.longitude || 73.8745 },
-          { lat: (truck.latitude || 18.5322) + (inc.location.latitude - (truck.latitude || 18.5322)) * 0.5, lng: (truck.longitude || 73.8745) + (inc.location.longitude - (truck.longitude || 73.8745)) * 0.5 },
-          { lat: inc.location.latitude, lng: inc.location.longitude },
-        ];
-
-        units.push({
+        registerUnit({
           id: truck.id,
           callSign: truck.call_sign || `ENGINE-${idx + 1}`,
           kind: 'FIRE_TRUCK',
-          incidentId: inc.id,
-          incidentTracking: inc.trackingNumber,
-          waypoints: rawCoords,
-          currentProgress: 0.15 + (idx * 0.1),
-          currentLat: rawCoords[0].lat,
-          currentLng: rawCoords[0].lng,
-          bearing: 0,
-          status: 'EN_ROUTE',
+          inc,
+          allocations,
+          startLat: Number(truck.latitude ?? 18.506553),
+          startLng: Number(truck.longitude ?? 73.865258),
           speedMultiplier: 0.95,
+          roleMatch: 'FIRE',
         });
       });
 
-      // Disaster Teams
       (mission.dispatchedFleet?.disasterTeams || []).forEach((disaster: any, idx: number) => {
-        const rawCoords = [
-          { lat: disaster.base_latitude || 18.5714, lng: disaster.base_longitude || 73.7842 },
-          { lat: (disaster.base_latitude || 18.5714) + (inc.location.latitude - (disaster.base_latitude || 18.5714)) * 0.5, lng: (disaster.base_longitude || 73.7842) + (inc.location.longitude - (disaster.base_longitude || 73.7842)) * 0.5 },
-          { lat: inc.location.latitude, lng: inc.location.longitude },
-        ];
-
-        units.push({
+        registerUnit({
           id: disaster.id,
           callSign: disaster.team_code || `NDRF-${idx + 1}`,
           kind: 'DISASTER_TEAM',
-          incidentId: inc.id,
-          incidentTracking: inc.trackingNumber,
-          waypoints: rawCoords,
-          currentProgress: 0.05,
-          currentLat: rawCoords[0].lat,
-          currentLng: rawCoords[0].lng,
-          bearing: 0,
-          status: 'EN_ROUTE',
+          inc,
+          allocations,
+          startLat: Number(disaster.base_latitude ?? 18.729),
+          startLng: Number(disaster.base_longitude ?? 73.684),
           speedMultiplier: 0.85,
+          roleMatch: 'DISASTER',
         });
       });
     });
 
-    setSimulatedUnits(units);
+    setSimulatedUnits((prevUnits) =>
+      draftUnits.map((nextUnit) => {
+        const existing = prevUnits.find((p) => p.id === nextUnit.id && p.incidentId === nextUnit.incidentId);
+        if (!existing) return nextUnit;
+        // Prefer richer road geometry over 2-point straight-line placeholder
+        const bestWaypoints =
+          nextUnit.waypoints.length >= existing.waypoints.length ? nextUnit.waypoints : existing.waypoints;
+        const pos = interpolatePosition(bestWaypoints, existing.currentProgress);
+        return {
+          ...nextUnit,
+          waypoints: bestWaypoints,
+          currentProgress: existing.currentProgress,
+          currentLat: pos.lat,
+          currentLng: pos.lng,
+          bearing: pos.bearing,
+          status: existing.status,
+        };
+      })
+    );
+
+    pendingRoadEnrichments.forEach((reqItem) => {
+      void enrichRouteGeometry(
+        reqItem.key,
+        reqItem.startLat,
+        reqItem.startLng,
+        reqItem.endLat,
+        reqItem.endLng,
+        reqItem.kind
+      );
+    });
   };
 
   // 2. Initialize Leaflet Map
@@ -268,7 +408,7 @@ export const LiveSimulationMap: React.FC = () => {
     if (!mapContainerRef.current || mapRef.current) return;
 
     const map = L.map(mapContainerRef.current, {
-      center: [18.56, 73.835],
+      center: [18.535, 73.845],
       zoom: 12,
       zoomControl: false,
     });
@@ -339,6 +479,7 @@ export const LiveSimulationMap: React.FC = () => {
     socket.on('RESOURCE_ALLOCATED', () => fetchSimulationState());
     socket.on('ROUTE_UPDATE', () => fetchSimulationState());
     socket.on('BED_COUNT_UPDATED', () => fetchSimulationState());
+    socket.on('INCIDENT_RESOLVED', () => fetchSimulationState());
 
     return () => {
       socket.disconnect();
@@ -423,6 +564,7 @@ export const LiveSimulationMap: React.FC = () => {
     layers.hospitals.clearLayers();
     if (visibleLayers.hospitals) {
       simState.hospitals.forEach((hosp) => {
+        const shortLabel = hosp.name.split(',')[0].replace(/\s+(Medical|Super-Speciality|General|Institute).*$/i, '');
         const hospIcon = L.divIcon({
           className: 'custom-hosp-pin',
           html: `
@@ -430,28 +572,31 @@ export const LiveSimulationMap: React.FC = () => {
               background: #0284C7;
               border: 2px solid #FFFFFF;
               border-radius: 8px;
-              padding: 2px 6px;
+              padding: 2px 7px;
               color: #FFFFFF;
               font-size: 10px;
               font-weight: 800;
-              display: flex;
+              display: inline-flex;
               align-items: center;
-              gap: 3px;
-              box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+              gap: 4px;
+              box-shadow: 0 2px 8px rgba(0,0,0,0.4);
               white-space: nowrap;
+              width: max-content;
+              transform: translate(-50%, -50%);
             ">
-              <span style="color: #A5F3FC;">🏥</span> ${hosp.availableBeds} beds
+              <span style="color: #A5F3FC;">🏥</span> ${shortLabel} · ${hosp.availableBeds}
             </div>
           `,
-          iconSize: [60, 24],
-          iconAnchor: [30, 12],
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
         });
 
         const marker = L.marker([hosp.location.latitude, hosp.location.longitude], { icon: hospIcon });
         marker.bindPopup(`
-          <div style="font-family: sans-serif; font-size: 12px;">
+          <div style="font-family: sans-serif; font-size: 12px; min-width: 190px;">
             <strong style="font-size: 13px;">${hosp.name}</strong><br/>
-            <span style="color: #0284C7;">Trauma Level ${hosp.traumaLevel}</span><br/>
+            <span style="color: #64748B; font-size: 11px;">${hosp.address || ''}</span><br/>
+            <span style="color: #0284C7; font-weight: 600;">Trauma Level ${hosp.traumaLevel}</span><br/>
             Available Beds: <strong>${hosp.availableBeds} / ${hosp.totalBeds}</strong><br/>
             ICU Available: <strong>${hosp.icuAvailableBeds}</strong><br/>
             Emergency: <strong>${hosp.emergencyAvailableBeds}</strong><br/>
@@ -473,24 +618,34 @@ export const LiveSimulationMap: React.FC = () => {
               background: #4F46E5;
               border: 2px solid #FFFFFF;
               border-radius: 8px;
-              padding: 2px 6px;
+              padding: 2px 7px;
               color: #FFFFFF;
               font-size: 10px;
               font-weight: 800;
-              display: flex;
+              display: inline-flex;
               align-items: center;
-              gap: 3px;
-              box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+              gap: 4px;
+              box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+              white-space: nowrap;
+              width: max-content;
+              transform: translate(-50%, -50%);
             ">
-              <span>🚓</span> ${ps.availableUnits} units
+              <span>🚓</span> ${ps.code || 'PS'} · ${ps.availableUnits}
             </div>
           `,
-          iconSize: [60, 24],
-          iconAnchor: [30, 12],
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
         });
 
         const marker = L.marker([ps.location.latitude, ps.location.longitude], { icon: psIcon });
-        marker.bindTooltip(`<strong>${ps.name}</strong> (${ps.division})<br/>Ready Units: ${ps.availableUnits}`);
+        marker.bindPopup(`
+          <div style="font-family: sans-serif; font-size: 12px;">
+            <strong>${ps.name}</strong><br/>
+            <span style="color: #64748B; font-size: 11px;">${ps.address || ps.division}</span><br/>
+            Division: <strong>${ps.division}</strong><br/>
+            Ready Units: <strong>${ps.availableUnits} / ${ps.totalUnits}</strong>
+          </div>
+        `);
         layers.police.addLayer(marker);
       });
     }
@@ -506,25 +661,82 @@ export const LiveSimulationMap: React.FC = () => {
               background: #DC2626;
               border: 2px solid #FFFFFF;
               border-radius: 8px;
-              padding: 2px 6px;
+              padding: 2px 7px;
               color: #FFFFFF;
               font-size: 10px;
               font-weight: 800;
-              display: flex;
+              display: inline-flex;
               align-items: center;
-              gap: 3px;
-              box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+              gap: 4px;
+              box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+              white-space: nowrap;
+              width: max-content;
+              transform: translate(-50%, -50%);
             ">
-              <span>🚒</span> ${fs.availableTrucks} trucks
+              <span>🚒</span> ${fs.code || 'FS'} · ${fs.availableTrucks}
             </div>
           `,
-          iconSize: [60, 24],
-          iconAnchor: [30, 12],
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
         });
 
         const marker = L.marker([fs.location.latitude, fs.location.longitude], { icon: fsIcon });
-        marker.bindTooltip(`<strong>${fs.name}</strong> (${fs.zone})<br/>Ready Apparatus: ${fs.availableTrucks}`);
+        marker.bindPopup(`
+          <div style="font-family: sans-serif; font-size: 12px;">
+            <strong>${fs.name}</strong><br/>
+            <span style="color: #64748B; font-size: 11px;">${fs.address || fs.zone}</span><br/>
+            Zone: <strong>${fs.zone}</strong><br/>
+            Ready Apparatus: <strong>${fs.availableTrucks} / ${fs.totalTrucks}</strong>
+          </div>
+        `);
         layers.fire.addLayer(marker);
+      });
+    }
+
+    // D2. Disaster Response Battalions & Rapid Response Bases Layer
+    layers.disaster.clearLayers();
+    if (visibleLayers.disaster) {
+      (simState.disasterTeams || []).forEach((dt) => {
+        if (!dt.baseLocation) return;
+        const isAssigned = dt.status === 'ASSIGNED';
+        const disasterIcon = L.divIcon({
+          className: 'custom-disaster-pin',
+          html: `
+            <div style="
+              background: ${isAssigned ? '#047857' : '#059669'};
+              border: 2px solid #FFFFFF;
+              border-radius: 8px;
+              padding: 2px 7px;
+              color: #FFFFFF;
+              font-size: 10px;
+              font-weight: 800;
+              display: inline-flex;
+              align-items: center;
+              gap: 4px;
+              box-shadow: 0 2px 8px rgba(0,0,0,0.45);
+              white-space: nowrap;
+              width: max-content;
+              transform: translate(-50%, -50%);
+            ">
+              <span>🛡️</span> ${dt.teamCode} (${dt.status})
+            </div>
+          `,
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
+        });
+
+        const marker = L.marker([dt.baseLocation.latitude, dt.baseLocation.longitude], { icon: disasterIcon });
+        marker.bindPopup(`
+          <div style="font-family: sans-serif; font-size: 12px; min-width: 210px;">
+            <strong>${dt.name}</strong><br/>
+            <span style="color: #059669; font-weight: 700;">${dt.teamCode} (${dt.teamType})</span><br/>
+            HQ: <strong>${dt.headquarters}</strong><br/>
+            Commander: <strong>${dt.leaderName}</strong><br/>
+            Personnel: <strong>${dt.memberCount}</strong> · Status: <strong>${dt.status}</strong><br/>
+            <span style="color: #64748B; font-size: 11px;">${(dt.specializedEquipment || []).slice(0, 3).join(', ')}</span>
+          </div>
+        `);
+        layers.disaster.addLayer(marker);
       });
     }
 
@@ -552,24 +764,33 @@ export const LiveSimulationMap: React.FC = () => {
               background: #D97706;
               border: 2px solid #FFFFFF;
               border-radius: 8px;
-              padding: 2px 6px;
+              padding: 2px 7px;
               color: #FFFFFF;
               font-size: 10px;
               font-weight: 800;
-              display: flex;
+              display: inline-flex;
               align-items: center;
-              gap: 3px;
-              box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+              gap: 4px;
+              box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+              white-space: nowrap;
+              width: max-content;
+              transform: translate(-50%, -50%);
             ">
-              <span>⛺</span> ${sh.availableCapacity} slots
+              <span>⛺</span> ${sh.code || 'SHELTER'} · ${sh.availableCapacity}
             </div>
           `,
-          iconSize: [60, 24],
-          iconAnchor: [30, 12],
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
         });
 
         const marker = L.marker([sh.location.latitude, sh.location.longitude], { icon: shIcon });
-        marker.bindPopup(`<strong>${sh.name}</strong><br/>Available: ${sh.availableCapacity} / ${sh.capacity}`);
+        marker.bindPopup(`
+          <div style="font-family: sans-serif; font-size: 12px;">
+            <strong>${sh.name}</strong><br/>
+            <span style="color: #64748B; font-size: 11px;">${sh.address || ''}</span><br/>
+            Available: <strong>${sh.availableCapacity} / ${sh.capacity}</strong>
+          </div>
+        `);
         layers.evacuation.addLayer(marker);
       });
     }
@@ -749,6 +970,39 @@ export const LiveSimulationMap: React.FC = () => {
     }
   };
 
+  // Resolve a single active incident and free its assigned fleet
+  const handleResolveIncident = async (incidentId: string) => {
+    try {
+      setLoading(true);
+      const res = await fetch(buildApiUrl(`/api/incidents/${incidentId}/resolve`), { method: 'POST' });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      setSelectedIncident(null);
+      await fetchSimulationState();
+    } catch (err: any) {
+      setBackendError(`Failed to resolve incident (${err?.message || 'network error'}).`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Fit map view cleanly over all Pune + NDRF facilities
+  const handleFitFacilities = () => {
+    if (!mapRef.current || !simState) return;
+    const pts: [number, number][] = [];
+    simState.hospitals?.forEach((h) => pts.push([h.location.latitude, h.location.longitude]));
+    simState.policeStations?.forEach((p) => pts.push([p.location.latitude, p.location.longitude]));
+    simState.fireStations?.forEach((f) => pts.push([f.location.latitude, f.location.longitude]));
+    simState.disasterTeams?.forEach((d) => {
+      if (d.baseLocation) pts.push([d.baseLocation.latitude, d.baseLocation.longitude]);
+    });
+    simState.shelters?.forEach((s) => pts.push([s.location.latitude, s.location.longitude]));
+    if (pts.length >= 2) {
+      mapRef.current.fitBounds(pts, { padding: [45, 45] });
+    }
+  };
+
   return (
     <div className="relative w-full h-[calc(100vh-140px)] rounded-2xl overflow-hidden border border-slate-800 shadow-2xl flex flex-col">
       {/* 1. TOP FLOATING CONTROL BAR */}
@@ -841,19 +1095,50 @@ export const LiveSimulationMap: React.FC = () => {
           </button>
           <button
             onClick={() => setVisibleLayers((p) => ({ ...p, hospitals: !p.hospitals }))}
-            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition whitespace-nowrap ${
               visibleLayers.hospitals ? 'bg-slate-800 border-cyan-500/50 text-cyan-300' : 'bg-slate-900 border-slate-800 text-slate-500'
             }`}
           >
             Hospitals
           </button>
           <button
-            onClick={() => setVisibleLayers((p) => ({ ...p, evacuation: !p.evacuation }))}
-            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
-              visibleLayers.evacuation ? 'bg-slate-800 border-red-500/50 text-red-300' : 'bg-slate-900 border-slate-800 text-slate-500'
+            onClick={() => setVisibleLayers((p) => ({ ...p, police: !p.police }))}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition whitespace-nowrap ${
+              visibleLayers.police ? 'bg-slate-800 border-indigo-500/50 text-indigo-300' : 'bg-slate-900 border-slate-800 text-slate-500'
             }`}
           >
-            Evac Zones
+            Police
+          </button>
+          <button
+            onClick={() => setVisibleLayers((p) => ({ ...p, fire: !p.fire }))}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition whitespace-nowrap ${
+              visibleLayers.fire ? 'bg-slate-800 border-red-500/50 text-red-300' : 'bg-slate-900 border-slate-800 text-slate-500'
+            }`}
+          >
+            Fire
+          </button>
+          <button
+            onClick={() => setVisibleLayers((p) => ({ ...p, disaster: !p.disaster }))}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition whitespace-nowrap ${
+              visibleLayers.disaster ? 'bg-slate-800 border-emerald-500/50 text-emerald-300' : 'bg-slate-900 border-slate-800 text-slate-500'
+            }`}
+          >
+            Disaster
+          </button>
+          <button
+            onClick={() => setVisibleLayers((p) => ({ ...p, evacuation: !p.evacuation }))}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition whitespace-nowrap ${
+              visibleLayers.evacuation ? 'bg-slate-800 border-amber-500/50 text-amber-300' : 'bg-slate-900 border-slate-800 text-slate-500'
+            }`}
+          >
+            Shelters
+          </button>
+          <button
+            onClick={handleFitFacilities}
+            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold border bg-slate-800 border-slate-700 text-slate-300 hover:text-white transition whitespace-nowrap"
+            title="Fit all facilities including Sudumbare NDRF"
+          >
+            Fit All
           </button>
         </div>
       </div>
@@ -1010,7 +1295,9 @@ export const LiveSimulationMap: React.FC = () => {
                         </span>
                         <div>
                           <div className="font-bold text-slate-200">{unit.callSign}</div>
-                          <div className="text-[10px] text-slate-400">{unit.kind}</div>
+                          <div className="text-[10px] text-slate-400">
+                            {unit.kind} · {unit.waypoints.length > 3 ? 'OSRM Road' : 'Direct'}
+                          </div>
                         </div>
                       </div>
                       <div className="text-right">
@@ -1035,11 +1322,17 @@ export const LiveSimulationMap: React.FC = () => {
               className="flex-1 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl transition flex items-center justify-center gap-1.5"
             >
               <Crosshair className="w-3.5 h-3.5 text-blue-400" />
-              Focus on Scene
+              Focus
+            </button>
+            <button
+              onClick={() => handleResolveIncident(selectedIncident.id)}
+              className="flex-1 py-2 bg-emerald-600/80 hover:bg-emerald-600 text-white text-xs font-semibold rounded-xl transition"
+            >
+              Resolve
             </button>
             <button
               onClick={() => setSelectedIncident(null)}
-              className="px-4 py-2 bg-red-600/80 hover:bg-red-600 text-white text-xs font-semibold rounded-xl transition"
+              className="px-3.5 py-2 bg-red-600/80 hover:bg-red-600 text-white text-xs font-semibold rounded-xl transition"
             >
               Close
             </button>

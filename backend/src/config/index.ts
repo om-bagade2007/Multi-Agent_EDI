@@ -94,6 +94,12 @@ export const config = {
     },
   },
 
+  routing: {
+    provider: (process.env.ROUTING_PROVIDER || 'osrm') as 'osrm' | 'ors' | 'haversine_simulated',
+    osrmBaseUrl: (process.env.OSRM_BASE_URL || 'https://router.project-osrm.org').replace(/\/+$/, ''),
+    timeoutMs: parseInt(process.env.ROUTING_TIMEOUT_MS || '4000', 10),
+  },
+
   agentThresholds: {
     genuinenessMinScore: parseInt(process.env.GENUINENESS_MIN_CONFIDENCE_THRESHOLD || '50', 10),
     duplicateDistanceMeters: parseInt(process.env.DUPLICATE_DISTANCE_THRESHOLD_METERS || '300', 10),

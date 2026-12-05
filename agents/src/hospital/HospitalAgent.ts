@@ -16,6 +16,8 @@ import {
   Hospital,
   Ambulance,
   RouteWaypoint,
+  RoadRouteResolver,
+  AllocationRecorder,
 } from '@emergency/shared';
 
 export interface HospitalRankingResult {
@@ -30,6 +32,8 @@ export interface HospitalAgentDelegates {
   queryAmbulances?: () => Promise<Ambulance[]> | Ambulance[];
   reserveBed?: (hospitalId: string, isIcu: boolean) => Promise<boolean> | boolean;
   assignAmbulance?: (ambulanceId: string, incidentId: string) => Promise<boolean> | boolean;
+  resolveRoadRoute?: RoadRouteResolver;
+  recordAllocation?: AllocationRecorder;
 }
 
 export class HospitalAgent extends BaseAgent {
@@ -38,6 +42,8 @@ export class HospitalAgent extends BaseAgent {
   private dbQueryAmbulances?: () => Promise<Ambulance[]> | Ambulance[];
   private dbReserveBed?: (hospitalId: string, isIcu: boolean) => Promise<boolean> | boolean;
   private dbAssignAmbulance?: (ambulanceId: string, incidentId: string) => Promise<boolean> | boolean;
+  private dbResolveRoadRoute?: RoadRouteResolver;
+  private dbRecordAllocation?: AllocationRecorder;
 
   constructor(
     publisher: AgentBusPublisher,
@@ -50,14 +56,18 @@ export class HospitalAgent extends BaseAgent {
       this.dbQueryAmbulances = delegates.queryAmbulances;
       this.dbReserveBed = delegates.reserveBed;
       this.dbAssignAmbulance = delegates.assignAmbulance;
+      this.dbResolveRoadRoute = delegates.resolveRoadRoute;
+      this.dbRecordAllocation = delegates.recordAllocation;
     }
   }
 
-  public setDatabaseDelegates(delegates: Required<HospitalAgentDelegates>) {
+  public setDatabaseDelegates(delegates: HospitalAgentDelegates) {
     this.dbQueryHospitals = delegates.queryHospitals;
     this.dbQueryAmbulances = delegates.queryAmbulances;
     this.dbReserveBed = delegates.reserveBed;
     this.dbAssignAmbulance = delegates.assignAmbulance;
+    this.dbResolveRoadRoute = delegates.resolveRoadRoute;
+    this.dbRecordAllocation = delegates.recordAllocation;
   }
 
   protected registerEventSubscriptions(): void {
@@ -276,12 +286,12 @@ export class HospitalAgent extends BaseAgent {
       hospitals = [
         {
           id: 'hosp-001',
-          name: 'Central General Hospital & Trauma Institute',
+          name: 'Sassoon General Hospital',
           code: 'CGH-CENTRAL',
-          address: '100 MG Road, Shivaji Nagar, Aegis Metropolis',
-          location: { latitude: 18.5312, longitude: 73.8445 },
-          contactPhone: '+91-20-25501001',
-          emergencyContact: '+91-20-25501108',
+          address: 'Jayaprakash Narayan Road, Somwar Peth, Pune',
+          location: { latitude: 18.525143, longitude: 73.869566 },
+          contactPhone: '+91-20-26128000',
+          emergencyContact: '+91-20-26127301',
           totalBeds: 450,
           availableBeds: 120,
           icuTotalBeds: 60,
@@ -309,7 +319,7 @@ export class HospitalAgent extends BaseAgent {
           vehicleNumber: 'MH-12-EM-1001',
           type: 'ADVANCED_LIFE_SUPPORT',
           status: 'AVAILABLE',
-          location: { latitude: 18.5312, longitude: 73.8445 },
+          location: { latitude: 18.525143, longitude: 73.869566 },
           updatedAt: new Date().toISOString(),
         },
       ];
@@ -421,8 +431,8 @@ export class HospitalAgent extends BaseAgent {
       return;
     }
 
-    // 3. Calculate full 2-leg route
-    const route = this.calculateCompleteRoute(
+    // 3. Calculate full 2-leg road route (Ambulance -> Scene -> Receiving Hospital)
+    let route = this.calculateCompleteRoute(
       assignedAmbulance.location.latitude,
       assignedAmbulance.location.longitude,
       location.latitude,
@@ -431,14 +441,64 @@ export class HospitalAgent extends BaseAgent {
       destinationHospital.location.longitude
     );
 
+    if (this.dbResolveRoadRoute) {
+      try {
+        const [leg1, leg2] = await Promise.all([
+          this.dbResolveRoadRoute(
+            assignedAmbulance.location.latitude,
+            assignedAmbulance.location.longitude,
+            location.latitude,
+            location.longitude,
+            'AMBULANCE'
+          ),
+          this.dbResolveRoadRoute(
+            location.latitude,
+            location.longitude,
+            destinationHospital.location.latitude,
+            destinationHospital.location.longitude,
+            'AMBULANCE'
+          ),
+        ]);
+        if (leg1?.waypoints?.length >= 2 && leg2?.waypoints?.length >= 2) {
+          route = {
+            totalDistanceKm: Number((leg1.distanceKm + leg2.distanceKm).toFixed(2)),
+            totalDurationMinutes: leg1.durationMinutes + leg2.durationMinutes,
+            waypoints: [...leg1.waypoints, ...leg2.waypoints.slice(1)],
+            toSceneEtaMinutes: leg1.durationMinutes,
+            toHospitalEtaMinutes: leg2.durationMinutes,
+          };
+        }
+      } catch (err: any) {
+        console.warn(`[Hospital Agent] Road route lookup failed, using fallback waypoints: ${err?.message || err}`);
+      }
+    }
+
     this.allocatedResourcesCount++;
+    const allocId = `alloc-hosp-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+    const allocNotes = `Assigned ${assignedAmbulance.callSign} (${assignedAmbulance.type}) to ${destinationHospital.name} [Trauma Level ${destinationHospital.traumaLevel}]. Reasons: ${selectedHospitalMatch.matchReasons.join(', ')}`;
+
+    if (this.dbRecordAllocation) {
+      await this.dbRecordAllocation({
+        id: allocId,
+        incidentId,
+        resourceKind: 'AMBULANCE',
+        resourceId: assignedAmbulance.id,
+        agentRole: 'HOSPITAL',
+        status: 'DISPATCHED',
+        distanceKm: route.totalDistanceKm,
+        estimatedArrivalMinutes: route.toSceneEtaMinutes,
+        routeGeometry: route.waypoints,
+        destinationHospitalId: destinationHospital.id,
+        notes: allocNotes,
+      });
+    }
 
     // 5. Build allocation payload
     const allocationPayload: ResourceAllocatedPayload = {
       incidentId,
       agentRole: 'HOSPITAL',
       allocation: {
-        id: `alloc-hosp-${Date.now()}`,
+        id: allocId,
         incidentId,
         resourceKind: 'AMBULANCE',
         resourceId: assignedAmbulance.id,
@@ -449,7 +509,7 @@ export class HospitalAgent extends BaseAgent {
         estimatedArrivalDurationMinutes: route.toSceneEtaMinutes,
         routeGeometry: route.waypoints,
         destinationHospitalId: destinationHospital.id,
-        notes: `Assigned ${assignedAmbulance.callSign} (${assignedAmbulance.type}) to ${destinationHospital.name} [Trauma Level ${destinationHospital.traumaLevel}]. Reasons: ${selectedHospitalMatch.matchReasons.join(', ')}`,
+        notes: allocNotes,
         updatedAt: new Date().toISOString(),
       },
       resourceDetails: {

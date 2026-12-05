@@ -46,11 +46,30 @@ class _ServerSettingsScreenState extends State<ServerSettingsScreen> {
       final url = await widget.api.getApiBaseUrl();
       if (!mounted) return;
       _urlController.text = url;
+      setState(() {
+        _loading = false;
+        _message = 'Checking connection to $url…';
+      });
+      try {
+        await widget.api.checkServer();
+        if (!mounted) return;
+        setState(() {
+          _connected = true;
+          _message = 'Automatically connected to Aegis Cloud ($url).';
+        });
+      } catch (_) {
+        if (!mounted) return;
+        setState(() {
+          _connected = false;
+          _message = 'Waking up $url (Render free tier may take ~30s)…';
+        });
+      }
     } catch (error) {
       if (!mounted) return;
-      setState(() => _message = 'Could not load saved server address: $error');
-    } finally {
-      if (mounted) setState(() => _loading = false);
+      setState(() {
+        _loading = false;
+        _message = 'Could not load server address: $error';
+      });
     }
   }
 
@@ -170,12 +189,12 @@ class _ServerSettingsScreenState extends State<ServerSettingsScreen> {
             const SizedBox(height: 20),
           ],
           const Text(
-            'Connect this app to your Aegis backend',
+            'Cloud Backend (Auto-Connected)',
             style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 8),
           const Text(
-            'Use the live Render cloud backend or connect to a local computer on the same network.',
+            'The app connects automatically to the live Render cloud backend on startup. Use the options below only if switching to a local test server.',
           ),
           const SizedBox(height: 12),
           Wrap(

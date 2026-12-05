@@ -3,7 +3,8 @@ import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import { config, isOriginAllowed } from './config/index.js';
 import { db } from './db/index.js';
-import { seedDatabase } from './db/seed.js';
+import { seedDatabase, upgradeLegacySeedFacilitiesIfNeeded } from './db/seed.js';
+import { routingService } from './services/routingService.js';
 import { socketService } from './services/socketService.js';
 import { eventBus } from './services/eventBus.js';
 import { incidentService } from './services/incidentService.js';
@@ -310,10 +311,16 @@ export function createApp() {
       if (mine && !req.user?.userId) {
         return res.status(401).json({ error: 'Authentication required to retrieve personal complaints' });
       }
+      let reporterPhone: string | undefined;
+      if (mine && req.user?.userId) {
+        const userRow = await db.queryOne<{ phone?: string }>('SELECT phone FROM users WHERE id = ?', [req.user.userId]);
+        reporterPhone = userRow?.phone || undefined;
+      }
       const incidents = await incidentService.getIncidents({
         status,
         limit,
         reporterUserId: mine ? req.user!.userId : undefined,
+        reporterPhone,
       });
       res.json({ incidents, count: incidents.length });
     } catch (err: any) {
@@ -375,6 +382,24 @@ export function createApp() {
         return res.status(404).json({ error: `Incident ${id} not found` });
       }
       return res.json(result);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 5B. Resolve an incident, release assigned units, and clear active duplicate cache
+  app.post('/api/incidents/:id/resolve', optionalAuthenticateUser, async (req: Request, res: Response) => {
+    try {
+      const { id } = req.params;
+      const operatorId = req.user?.email || req.body?.operator || 'map-operator';
+      const resolved = await incidentService.resolveIncident(id, operatorId);
+      if (!resolved) {
+        return res.status(404).json({ error: `Incident ${id} not found` });
+      }
+      return res.json({
+        message: `Incident ${resolved.trackingNumber || resolved.id} resolved and assigned units freed`,
+        incident: resolved,
+      });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
@@ -1092,7 +1117,7 @@ export function createApp() {
         disasterService.getAgentActivityLogs({ limit: 20 }),
       ]);
 
-      const incidents = allIncidents.filter((i) => i.status !== 'REJECTED');
+      const incidents = allIncidents.filter((i) => !['REJECTED', 'RESOLVED', 'DUPLICATE'].includes(i.status));
 
       return res.json({
         simulationTime: new Date().toISOString(),
@@ -1145,9 +1170,9 @@ export function createApp() {
           description: 'Multiple vehicle collision involving tanker truck and commuter bus with injured passengers',
           severity: 3,
           location: {
-            latitude: 18.5714,
-            longitude: 73.7842,
-            address: 'Western Expressway Exit 14, Hinjawadi',
+            latitude: 18.5985,
+            longitude: 73.7582,
+            address: 'Wakad / Hinjawadi Flyover, Mumbai-Pune Bypass, Pune',
           },
         },
       };
@@ -1178,7 +1203,7 @@ export function createApp() {
     }
   });
 
-  // 3. Reset vehicle states and active missions
+  // 3. Reset vehicle states, active missions, and duplicate-window coordinator memory
   app.post('/api/simulation/reset', async (_req: Request, res: Response) => {
     try {
       await Promise.all([
@@ -1186,8 +1211,16 @@ export function createApp() {
         db.run("UPDATE police_units SET status = 'AVAILABLE', assigned_incident_id = NULL"),
         db.run("UPDATE fire_trucks SET status = 'AVAILABLE', assigned_incident_id = NULL"),
         db.run("UPDATE disaster_teams SET status = 'AVAILABLE', assigned_incident_id = NULL"),
-        db.run("UPDATE incidents SET status = 'RESOLVED' WHERE tracking_number LIKE 'AEGIS-SIM%'"),
+        db.run(
+          "UPDATE allocations SET status = 'COMPLETED', completed_at = CURRENT_TIMESTAMP WHERE status NOT IN ('COMPLETED', 'CANCELLED', 'FAILED')"
+        ),
+        db.run(
+          "UPDATE incidents SET status = 'RESOLVED', resolved_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE status NOT IN ('RESOLVED', 'REJECTED', 'DUPLICATE')"
+        ),
       ]);
+
+      incidentService.resetCoordinatorState();
+      disasterService.getDisasterAgent().resetState();
 
       return res.json({ message: 'Simulation fleet state reset successfully' });
     } catch (err: any) {
@@ -1352,6 +1385,22 @@ export function createApp() {
         return res.status(404).json({ error: 'Incident or target incident not found' });
       }
       return res.json({ message: 'Incident merged as duplicate', incident: merged });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/admin/incidents/:id/resolve', async (req: Request, res: Response) => {
+    try {
+      const operatorId = req.user?.email || req.body?.operator || 'admin@aegis.gov';
+      const resolved = await incidentService.resolveIncident(req.params.id, operatorId);
+      if (!resolved) {
+        return res.status(404).json({ error: `Incident ${req.params.id} not found` });
+      }
+      return res.json({
+        message: `Incident ${resolved.trackingNumber || resolved.id} resolved and moved to history`,
+        incident: resolved,
+      });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
@@ -1593,25 +1642,29 @@ export function createApp() {
   // PHASE 10: THIRD-PARTY SECURE API PROXIES
   // ==========================================
 
-  // 1. Secure Routing Proxy (hides routing API key from client bundles)
-  app.get('/api/proxy/routing', validateQuery(ProxyRoutingQuerySchema), (req: Request, res: Response) => {
+  // 1. Secure Routing Proxy (hides routing API key from client bundles & serves real OSRM/ORS road routes)
+  app.get('/api/proxy/routing', validateQuery(ProxyRoutingQuerySchema), async (req: Request, res: Response) => {
     try {
-      const { startLat, startLng, endLat, endLng } = req.query as any;
-
-      const dLat = (endLat - startLat) / 10;
-      const dLng = (endLng - startLng) / 10;
-      const waypoints = Array.from({ length: 11 }, (_, i) => ({
-        latitude: parseFloat((startLat + dLat * i).toFixed(6)),
-        longitude: parseFloat((startLng + dLng * i).toFixed(6)),
-      }));
-
-      const dist = Math.sqrt(Math.pow((endLat - startLat) * 111, 2) + Math.pow((endLng - startLng) * 111, 2));
+      const { startLat, startLng, endLat, endLng, vehicleType } = req.query as any;
+      const route = await routingService.getRoadRoute(
+        Number(startLat),
+        Number(startLng),
+        Number(endLat),
+        Number(endLng),
+        (vehicleType as any) || 'DISASTER_TEAM'
+      );
 
       return res.json({
-        provider: 'OpenRouteService-Proxy',
-        distanceKm: parseFloat(dist.toFixed(2)),
-        durationMinutes: Math.max(1, Math.round(dist * 1.8)),
-        waypoints,
+        provider: route.provider,
+        distanceKm: route.distanceKm,
+        durationMinutes: route.durationMinutes,
+        isRoadGeometry: route.isRoadGeometry,
+        waypoints: route.waypoints.map((wp) => ({
+          latitude: wp.lat,
+          longitude: wp.lng,
+          lat: wp.lat,
+          lng: wp.lng,
+        })),
       });
     } catch (err: any) {
       return res.status(500).json({ error: 'Routing proxy error', message: err.message });
@@ -1700,8 +1753,10 @@ export async function startServer() {
         await seedDatabase();
       }
     }
+    await upgradeLegacySeedFacilitiesIfNeeded();
   } else {
     await db.healthCheck();
+    await upgradeLegacySeedFacilitiesIfNeeded();
   }
 
   await eventBus.ensureConnected();

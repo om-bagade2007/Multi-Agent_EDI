@@ -1,5 +1,6 @@
 import { db } from '../db/index.js';
 import { eventBus } from './eventBus.js';
+import { routingService } from './routingService.js';
 import {
   DisasterTeam,
   Shelter,
@@ -10,7 +11,7 @@ import {
   Incident,
   AgentEventType,
 } from '@emergency/shared';
-import { DisasterAgent } from '@emergency/agents';
+import { DisasterAgent, DisasterTeamAssignmentDetails } from '@emergency/agents';
 
 export class DisasterService {
   private disasterAgent: DisasterAgent;
@@ -24,11 +25,13 @@ export class DisasterService {
     // Bind Database delegates
     this.disasterAgent.setDatabaseDelegates({
       queryTeams: () => this.getAllDisasterTeams(),
-      assignTeam: (teamId, incidentId) => this.assignDisasterTeam(teamId, incidentId),
+      assignTeam: (teamId, incidentId, details) => this.assignDisasterTeam(teamId, incidentId, details),
       queryShelters: () => this.getAllShelters(),
       allocateShelter: (shelterId, incidentId, count) => this.allocateShelterCapacity(shelterId, incidentId, count),
       createEvacuationZone: (zone) => this.createEvacuationZone(zone),
       logDecision: (log) => this.recordAgentLog(log),
+      resolveRoadRoute: (sLat, sLng, eLat, eLng, type) =>
+        routingService.getRoadRoute(sLat, sLng, eLat, eLng, type || 'DISASTER_TEAM'),
     });
 
     this.disasterAgent.start().catch((err) => console.error('[DisasterService] Disaster Agent start failed:', err));
@@ -55,20 +58,32 @@ export class DisasterService {
       memberCount: r.member_count,
       leaderName: r.leader_name,
       contactPhone: r.contact_phone,
-      specializedEquipment: [
-        'Heavy Hydraulic Cutters',
-        'Canine Search Units',
-        'Inflatable Rescue Boats',
-        'Chemical Decontamination Tents',
-        'Mobile Satellite Comms',
-      ],
+      specializedEquipment:
+        r.team_type === 'NDRF_BATTALION'
+          ? [
+              'Heavy Hydraulic Cutters',
+              'Canine Search Units',
+              'Inflatable Rescue Boats',
+              'Chemical Decontamination Tents',
+              'Mobile Satellite Comms',
+            ]
+          : [
+              'High-angle Rope Rescue Kits',
+              'Structural Acoustic Sensors',
+              'Mass Casualty Trauma Kits',
+              'Portable Water Purification Systems',
+            ],
       status: r.status,
       assignedIncidentId: r.assigned_incident_id,
       updatedAt: r.updated_at,
     }));
   }
 
-  public async assignDisasterTeam(teamId: string, incidentId: string): Promise<boolean> {
+  public async assignDisasterTeam(
+    teamId: string,
+    incidentId: string,
+    details?: DisasterTeamAssignmentDetails
+  ): Promise<boolean> {
     return db.transaction(async (tx) => {
       const existing = await tx.queryOne('SELECT id FROM incidents WHERE id = ?', [incidentId]);
       const validIncidentId = existing ? incidentId : null;
@@ -83,10 +98,25 @@ export class DisasterService {
       if (res.changes === 0) return false;
 
       if (validIncidentId) {
+        const serializedRoute =
+          details?.routeGeometry && details.routeGeometry.length > 0
+            ? JSON.stringify(details.routeGeometry)
+            : null;
         await tx.run(
-          `INSERT INTO allocations (id, incident_id, resource_kind, resource_id, agent_role, status, distance_km, estimated_arrival_minutes, notes)
-           VALUES (?, ?, 'DISASTER_TEAM', ?, 'DISASTER', 'DISPATCHED', 8.5, 18, 'Mobilized under Civil Protection Command')`,
-          [`alloc-disaster-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`, validIncidentId, teamId]
+          `INSERT INTO allocations (
+             id, incident_id, resource_kind, resource_id, agent_role, status,
+             distance_km, estimated_arrival_minutes, route_geometry, notes
+           )
+           VALUES (?, ?, 'DISASTER_TEAM', ?, 'DISASTER', 'DISPATCHED', ?, ?, ?, ?)`,
+          [
+            `alloc-disaster-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+            validIncidentId,
+            teamId,
+            details?.distanceKm ?? 8.5,
+            details?.estimatedArrivalMinutes ?? 18,
+            serializedRoute,
+            details?.notes || 'Mobilized under Civil Protection Command',
+          ]
         );
       }
 

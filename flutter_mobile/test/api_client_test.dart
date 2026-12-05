@@ -231,11 +231,105 @@ void main() {
       );
       expect(sessionStore.apiBaseUrl, isNull);
     });
+
+    test('refreshes expired token on 401 and retries getMyComplaints', () async {
+      final sessionStore = _MemorySessionStore(
+        token: 'expired-jwt-token',
+        sessionJson: jsonEncode({
+          'accessToken': 'expired-jwt-token',
+          'refreshToken': 'refresh-valid-123',
+          'user': {
+            'id': 'u-citizen-001',
+            'email': 'citizen.user@aegis.gov',
+            'fullName': 'Priya Sharma (Citizen)',
+            'phone': '+91-9800000007',
+            'role': 'CITIZEN',
+          },
+        }),
+      );
+
+      var getCalls = 0;
+      var refreshed = false;
+      final client = ApiClient(
+        baseUrl: ApiClient.defaultRenderBaseUrl,
+        client: MockClient((request) async {
+          if (request.url.path == '/api/auth/refresh') {
+            refreshed = true;
+            return http.Response(
+              jsonEncode({
+                'accessToken': 'fresh-jwt-456',
+                'refreshToken': 'refresh-valid-456',
+              }),
+              200,
+            );
+          }
+          if (request.url.path == '/api/incidents') {
+            getCalls++;
+            if (request.headers['authorization'] == 'Bearer expired-jwt-token') {
+              return http.Response(jsonEncode({'error': 'Token expired'}), 401);
+            }
+            expect(request.headers['authorization'], 'Bearer fresh-jwt-456');
+            return http.Response(
+              jsonEncode({
+                'incidents': [
+                  {
+                    'id': 'inc-99',
+                    'trackingNumber': 'AEGIS-2026-99999',
+                    'type': 'MEDICAL_EMERGENCY',
+                    'title': 'VIT Bibwewadi Medical Emergency',
+                    'description': 'Medical aid requested',
+                    'status': 'VERIFIED',
+                    'severity': 4,
+                    'location': {
+                      'latitude': 18.4637,
+                      'longitude': 73.8683,
+                      'address': 'VIT Pune Bibwewadi',
+                    },
+                    'reporter': {'userId': 'u-citizen-001'},
+                    'createdAt': '2026-12-04T09:00:00.000Z',
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 404);
+        }),
+        sessionStore: sessionStore,
+      );
+
+      final items = await client.getMyComplaints();
+      expect(refreshed, isTrue);
+      expect(getCalls, 2);
+      expect(items, hasLength(1));
+      expect(items.first.trackingNumber, 'AEGIS-2026-99999');
+      expect(sessionStore.token, 'fresh-jwt-456');
+    });
+
+    test('automatically ignores stale local URLs and defaults to Render cloud', () async {
+      final sessionStore = _MemorySessionStore(
+        token: 'citizen-jwt-123',
+        apiBaseUrl: 'http://10.0.2.2:5000',
+      );
+      late http.Request capturedRequest;
+      final client = ApiClient(
+        baseUrl: ApiClient.defaultRenderBaseUrl,
+        client: MockClient((request) async {
+          capturedRequest = request;
+          return http.Response(jsonEncode({'incidents': []}), 200);
+        }),
+        sessionStore: sessionStore,
+      );
+
+      await client.getMyComplaints();
+      expect(await client.getApiBaseUrl(), ApiClient.defaultRenderBaseUrl);
+      expect(capturedRequest.url.host, 'aegis-backend-s1fu.onrender.com');
+    });
   });
 }
 
 class _MemorySessionStore implements SessionStore {
-  _MemorySessionStore({this.token});
+  _MemorySessionStore({this.token, this.sessionJson, this.apiBaseUrl});
 
   String? token;
   String? sessionJson;

@@ -1,5 +1,6 @@
 import { db } from '../db/index.js';
 import { eventBus } from './eventBus.js';
+import { routingService, persistAllocationRecord } from './routingService.js';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { config } from '../config/index.js';
@@ -21,6 +22,9 @@ export class HospitalService {
       queryAmbulances: () => this.getAllAmbulances(),
       reserveBed: (hospId, isIcu) => this.reserveBed(hospId, isIcu),
       assignAmbulance: (ambId, incId) => this.assignAmbulance(ambId, incId),
+      resolveRoadRoute: (sLat, sLng, eLat, eLng, type) =>
+        routingService.getRoadRoute(sLat, sLng, eLat, eLng, type || 'AMBULANCE'),
+      recordAllocation: (input) => persistAllocationRecord(input),
     });
 
     this.hospitalAgent.start().catch((err) => {

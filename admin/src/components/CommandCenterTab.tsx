@@ -51,6 +51,7 @@ interface CommandCenterTabProps {
   onResumeAgent: (role: string) => void;
   onSelectIncident: (inc: any) => void;
   onForceEscalate: (inc: any) => void;
+  onResolveIncident: (inc: any) => Promise<void> | void;
 }
 
 export function CommandCenterTab({
@@ -60,8 +61,11 @@ export function CommandCenterTab({
   onResumeAgent,
   onSelectIncident,
   onForceEscalate,
+  onResolveIncident,
 }: CommandCenterTabProps) {
   const [filterSeverity, setFilterSeverity] = useState<number | null>(null);
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
+  const [historySearch, setHistorySearch] = useState<string>('');
 
   if (!metrics) {
     return (
@@ -71,9 +75,36 @@ export function CommandCenterTab({
     );
   }
 
-  const activeIncidents = incidents.filter((i) =>
-    ['REPORTED', 'VERIFYING', 'VERIFIED', 'DISPATCHING', 'IN_PROGRESS'].includes(i.status)
+  const activeIncidents = incidents.filter(
+    (i) => !['RESOLVED', 'REJECTED', 'DUPLICATE'].includes(i.status)
   );
+
+  const resolvedIncidents = incidents
+    .filter((i) => i.status === 'RESOLVED')
+    .filter((i) => {
+      const q = historySearch.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        String(i.trackingNumber || '').toLowerCase().includes(q) ||
+        String(i.title || '').toLowerCase().includes(q) ||
+        String(i.type || '').toLowerCase().includes(q) ||
+        String(i.location?.address || '').toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) => {
+      const ta = new Date(a.resolvedAt || a.updatedAt || a.createdAt || 0).getTime();
+      const tb = new Date(b.resolvedAt || b.updatedAt || b.createdAt || 0).getTime();
+      return tb - ta;
+    });
+
+  const handleResolveClick = async (inc: any) => {
+    setResolvingId(inc.id);
+    try {
+      await onResolveIncident(inc);
+    } finally {
+      setResolvingId(null);
+    }
+  };
 
   const filteredIncidents = filterSeverity
     ? activeIncidents.filter((i) => i.severity === filterSeverity)
@@ -431,12 +462,19 @@ export function CommandCenterTab({
                         {inc.confidenceScore}%
                       </span>
                     </td>
-                    <td className="py-3.5 px-4 text-right space-x-2">
+                    <td className="py-3.5 px-4 text-right space-x-2 whitespace-nowrap">
                       <button
                         onClick={() => onSelectIncident(inc)}
                         className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition-all"
                       >
                         Inspect
+                      </button>
+                      <button
+                        onClick={() => handleResolveClick(inc)}
+                        disabled={resolvingId === inc.id}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600/30 hover:bg-emerald-600/50 disabled:opacity-50 text-emerald-300 text-xs font-semibold border border-emerald-500/30 transition-all"
+                      >
+                        {resolvingId === inc.id ? 'Resolving...' : 'Resolve'}
                       </button>
                       {inc.severity < 5 && (
                         <button
@@ -446,6 +484,89 @@ export function CommandCenterTab({
                           Escalate
                         </button>
                       )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* 5. Incident History Section (Resolved Incidents Archive) */}
+      <div className="bg-[#111827] border border-slate-800 rounded-2xl overflow-hidden">
+        <div className="p-5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h4 className="text-sm font-bold text-white uppercase tracking-wider flex items-center space-x-2">
+              <CheckCircle className="w-4 h-4 text-emerald-400" />
+              <span>Command Center Incident History ({resolvedIncidents.length})</span>
+            </h4>
+            <p className="text-xs text-slate-400">
+              Resolved incidents removed from the live map and archived for command review
+            </p>
+          </div>
+          <input
+            type="text"
+            value={historySearch}
+            onChange={(e) => setHistorySearch(e.target.value)}
+            placeholder="Search tracking #, type, location..."
+            className="bg-[#0b101d] border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500 w-64"
+          />
+        </div>
+
+        <div className="overflow-x-auto max-h-80 overflow-y-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-[#0b101d] text-slate-400 uppercase font-semibold border-b border-slate-800 sticky top-0">
+              <tr>
+                <th className="py-3 px-4">Tracking #</th>
+                <th className="py-3 px-4">Severity</th>
+                <th className="py-3 px-4">Type &amp; Title</th>
+                <th className="py-3 px-4">Location</th>
+                <th className="py-3 px-4">Status</th>
+                <th className="py-3 px-4">Resolved At</th>
+                <th className="py-3 px-4 text-right">Details</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/80">
+              {resolvedIncidents.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-8 text-center text-slate-500">
+                    No resolved incidents in history yet. Resolve an active incident to archive it here.
+                  </td>
+                </tr>
+              ) : (
+                resolvedIncidents.map((inc) => (
+                  <tr key={inc.id} className="hover:bg-slate-800/30 transition-colors">
+                    <td className="py-3 px-4 font-mono font-semibold text-emerald-400">
+                      {inc.trackingNumber}
+                    </td>
+                    <td className="py-3 px-4">
+                      <span className="px-2 py-0.5 rounded-full font-bold text-[10px] bg-slate-800 text-slate-300 border border-slate-700">
+                        SEV {inc.severity}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="font-medium text-slate-200">{inc.type.replace(/_/g, ' ')}</div>
+                      <div className="text-[11px] text-slate-500 max-w-[220px] truncate">{inc.title}</div>
+                    </td>
+                    <td className="py-3 px-4 text-slate-400 max-w-[200px] truncate">
+                      {inc.location?.address || `${Number(inc.location?.latitude || 0).toFixed(4)}, ${Number(inc.location?.longitude || 0).toFixed(4)}`}
+                    </td>
+                    <td className="py-3 px-4">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                        RESOLVED
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-slate-400 whitespace-nowrap">
+                      {new Date(inc.resolvedAt || inc.updatedAt || inc.createdAt).toLocaleString()}
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      <button
+                        onClick={() => onSelectIncident(inc)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition-all"
+                      >
+                        Inspect
+                      </button>
                     </td>
                   </tr>
                 ))

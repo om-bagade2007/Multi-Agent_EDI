@@ -156,7 +156,9 @@ async function runPhase4Tests() {
   assert(multiAgencyIncident.activatedAgents.includes('FIRE'), 'Fire Agent activated');
 
   // Wait for parallel asynchronous execution across all 3 agent event loops
-  await new Promise((resolve) => setTimeout(resolve, 1000));
+  for (let i = 0; i < 40 && !(hospitalAllocated && policeAllocated && fireAllocated); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
 
   assert(hospitalAllocated, 'Hospital Agent executed concurrently and emitted RESOURCE_ALLOCATED');
   assert(policeAllocated, 'Police Agent executed concurrently and emitted RESOURCE_ALLOCATED');

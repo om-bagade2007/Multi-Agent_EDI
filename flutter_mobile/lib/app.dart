@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 
 import 'models.dart';
@@ -25,6 +27,8 @@ class _AegisAppState extends State<AegisApp> {
   @override
   void initState() {
     super.initState();
+    // Automatically warm up Render cloud connection on startup without manual steps.
+    unawaited(widget.api.checkServer().catchError((_) {}));
     _restoreSession();
   }
 
@@ -147,7 +151,12 @@ class _AegisHomeState extends State<AegisHome> {
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selectedIndex,
         onDestinationSelected: (index) {
-          setState(() => _selectedIndex = index);
+          setState(() {
+            _selectedIndex = index;
+            if (index == 1) {
+              _dataRevision++;
+            }
+          });
         },
         destinations: const [
           NavigationDestination(

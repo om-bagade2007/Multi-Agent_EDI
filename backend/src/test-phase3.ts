@@ -187,7 +187,9 @@ async function runPhase3Tests() {
   };
 
   await eventBus.publish(requestEnvelope);
-  await new Promise((resolve) => setTimeout(resolve, 800));
+  for (let i = 0; i < 40 && !allocationReceived; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
 
   assert(allocationReceived, 'Hospital Agent processed request and emitted RESOURCE_ALLOCATED');
 

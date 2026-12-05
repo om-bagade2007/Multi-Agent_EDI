@@ -15,6 +15,8 @@ import {
   FireTruck,
   FireTruckType,
   RouteWaypoint,
+  RoadRouteResolver,
+  AllocationRecorder,
 } from '@emergency/shared';
 
 export interface FireDispatchRequirement {
@@ -34,11 +36,15 @@ export interface SelectedFireTruckMatch {
 export interface FireAgentDelegates {
   queryFireTrucks?: () => Promise<FireTruck[]> | FireTruck[];
   assignFireTruck?: (truckId: string, incidentId: string) => Promise<boolean> | boolean;
+  resolveRoadRoute?: RoadRouteResolver;
+  recordAllocation?: AllocationRecorder;
 }
 
 export class FireAgent extends BaseAgent {
   private dbQueryFireTrucks?: () => Promise<FireTruck[]> | FireTruck[];
   private dbAssignFireTruck?: (truckId: string, incidentId: string) => Promise<boolean> | boolean;
+  private dbResolveRoadRoute?: RoadRouteResolver;
+  private dbRecordAllocation?: AllocationRecorder;
 
   constructor(
     publisher: AgentBusPublisher,
@@ -49,12 +55,16 @@ export class FireAgent extends BaseAgent {
     if (delegates) {
       this.dbQueryFireTrucks = delegates.queryFireTrucks;
       this.dbAssignFireTruck = delegates.assignFireTruck;
+      this.dbResolveRoadRoute = delegates.resolveRoadRoute;
+      this.dbRecordAllocation = delegates.recordAllocation;
     }
   }
 
-  public setDatabaseDelegates(delegates: Required<FireAgentDelegates>) {
+  public setDatabaseDelegates(delegates: FireAgentDelegates) {
     this.dbQueryFireTrucks = delegates.queryFireTrucks;
     this.dbAssignFireTruck = delegates.assignFireTruck;
+    this.dbResolveRoadRoute = delegates.resolveRoadRoute;
+    this.dbRecordAllocation = delegates.recordAllocation;
   }
 
   protected registerEventSubscriptions(): void {
@@ -251,7 +261,7 @@ export class FireAgent extends BaseAgent {
           foamCapacityLiters: 600,
           ladderHeightMeters: 0,
           status: 'AVAILABLE',
-          location: { latitude: 18.5112, longitude: 73.8672 },
+          location: { latitude: 18.506553, longitude: 73.865258 },
           captainName: 'Capt. R. Kulkarni',
           updatedAt: new Date().toISOString(),
         },
@@ -265,7 +275,7 @@ export class FireAgent extends BaseAgent {
           foamCapacityLiters: 300,
           ladderHeightMeters: 42,
           status: 'AVAILABLE',
-          location: { latitude: 18.5112, longitude: 73.8672 },
+          location: { latitude: 18.5069, longitude: 73.8657 },
           captainName: 'Capt. V. Rao',
           updatedAt: new Date().toISOString(),
         },
@@ -279,7 +289,7 @@ export class FireAgent extends BaseAgent {
           foamCapacityLiters: 1200,
           ladderHeightMeters: 0,
           status: 'AVAILABLE',
-          location: { latitude: 18.5539, longitude: 73.8821 },
+          location: { latitude: 18.5562, longitude: 73.8735 },
           captainName: 'Capt. D. More',
           updatedAt: new Date().toISOString(),
         },
@@ -293,7 +303,7 @@ export class FireAgent extends BaseAgent {
           foamCapacityLiters: 500,
           ladderHeightMeters: 0,
           status: 'AVAILABLE',
-          location: { latitude: 18.5081, longitude: 73.8296 },
+          location: { latitude: 18.506727, longitude: 73.832804 },
           captainName: 'Capt. P. Joshi',
           updatedAt: new Date().toISOString(),
         },
@@ -345,12 +355,54 @@ export class FireAgent extends BaseAgent {
       return;
     }
 
+    if (this.dbResolveRoadRoute) {
+      await Promise.all(
+        claimedMatches.map(async (m) => {
+          try {
+            const road = await this.dbResolveRoadRoute!(
+              m.truck.location.latitude,
+              m.truck.location.longitude,
+              location.latitude,
+              location.longitude,
+              'FIRE_TRUCK'
+            );
+            if (road?.waypoints?.length >= 2) {
+              m.routeWaypoints = road.waypoints;
+              m.distanceKm = road.distanceKm;
+              m.etaMinutes = road.durationMinutes;
+            }
+          } catch (err: any) {
+            console.warn(`[Fire Agent] Road route lookup failed for ${m.truck.callSign}: ${err?.message || err}`);
+          }
+        })
+      );
+    }
+
     // Lead apparatus represents the primary command engine
     const leadMatch = claimedMatches[0];
     const totalWater = claimedMatches.reduce((acc, m) => acc + m.truck.waterCapacityLiters, 0);
     const dispatchedCallSigns = claimedMatches
       .map((m) => `${m.truck.callSign} (${m.truck.type}, ${m.truck.waterCapacityLiters}L)`)
       .join(', ');
+
+    if (this.dbRecordAllocation) {
+      await Promise.all(
+        claimedMatches.map((m, idx) =>
+          this.dbRecordAllocation!({
+            id: `alloc-fire-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 6)}`,
+            incidentId,
+            resourceKind: 'FIRE_TRUCK',
+            resourceId: m.truck.id,
+            agentRole: 'FIRE',
+            status: 'DISPATCHED',
+            distanceKm: Number(m.distanceKm.toFixed(2)),
+            estimatedArrivalMinutes: m.etaMinutes,
+            routeGeometry: m.routeWaypoints,
+            notes: `${requirements.tacticalNotes} Apparatus: ${m.truck.callSign} (${m.truck.type}, ${m.truck.waterCapacityLiters}L).`,
+          })
+        )
+      );
+    }
 
     this.allocatedResourcesCount += claimedMatches.length;
 
