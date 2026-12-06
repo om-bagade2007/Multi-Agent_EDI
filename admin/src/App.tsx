@@ -68,9 +68,9 @@ export default function App() {
 
   const handleAuthenticated = useCallback(async () => {
     const session = await api.getMe();
-    if (session.user?.role !== 'ADMIN') {
+    if (session.user?.role !== 'ADMIN' && session.user?.role !== 'MASTER_ADMIN') {
       await api.logout();
-      throw new Error('This portal requires an administrator account.');
+      throw new Error('This portal requires an administrator or master administrator account.');
     }
     setCurrentUser(session.user);
     setAuthStatus('authenticated');
@@ -80,7 +80,7 @@ export default function App() {
     let active = true;
     api.getMe().then((session) => {
       if (!active) return;
-      if (session.user?.role === 'ADMIN') {
+      if (session.user?.role === 'ADMIN' || session.user?.role === 'MASTER_ADMIN') {
         setCurrentUser(session.user);
         setAuthStatus('authenticated');
       } else {
@@ -488,7 +488,7 @@ export default function App() {
       case 'resources':
         return { title: 'Municipal Resource Management', subtitle: 'Hospitals, police stations, fire apparatus & disaster battalions' };
       case 'users':
-        return { title: 'User Management & Security Access', subtitle: 'Role-based credentials, 2FA enforcement & session control' };
+        return { title: 'User & Admin Access Control', subtitle: 'Master Admin authority, citizen verification, and RBAC directory' };
       case 'audit-logs':
         return { title: 'Audit Trail & Explainability Logs', subtitle: 'Immutable compliance trail and autonomous agent reasoning' };
       case 'reports':
@@ -526,6 +526,7 @@ export default function App() {
         <Header
           title={tabDetails.title}
           subtitle={tabDetails.subtitle}
+          userRole={currentUser?.role}
           isLoading={isLoading}
           onRefresh={fetchCoreData}
           onOpenBroadcast={() => setCurrentTab('broadcast')}
@@ -602,6 +603,8 @@ export default function App() {
             {currentTab === 'users' && (
               <UserManagementTab
                 users={users}
+                currentUserRole={currentUser?.role}
+                currentUserId={currentUser?.id}
                 onCreateUser={handleCreateUser}
                 onUpdateUser={handleUpdateUser}
                 onVerifyUser={handleVerifyUser}

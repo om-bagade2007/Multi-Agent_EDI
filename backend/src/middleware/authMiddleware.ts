@@ -88,9 +88,17 @@ export async function optionalAuthenticateUser(req: Request, _res: Response, nex
   }
 }
 
+export function isAdminRole(role?: string | null): boolean {
+  return role === 'ADMIN' || role === 'MASTER_ADMIN';
+}
+
+export function isMasterAdminRole(role?: string | null): boolean {
+  return role === 'MASTER_ADMIN';
+}
+
 /**
  * Middleware: Role-Based Access Control (RBAC)
- * Allows access if the user's role is in the allowed list or if the user is an ADMIN.
+ * Allows access if the user's role is in the allowed list or if the user is an ADMIN / MASTER_ADMIN.
  */
 export function authorizeRoles(...roles: UserRole[]) {
   return (req: Request, res: Response, next: NextFunction): void => {
@@ -102,7 +110,7 @@ export function authorizeRoles(...roles: UserRole[]) {
       return;
     }
 
-    if (req.user.role === 'ADMIN' || roles.includes(req.user.role)) {
+    if (isAdminRole(req.user.role) || roles.includes(req.user.role)) {
       next();
       return;
     }
@@ -115,7 +123,7 @@ export function authorizeRoles(...roles: UserRole[]) {
 }
 
 /**
- * Middleware: Enforce Administrator Privileges
+ * Middleware: Enforce Administrator Privileges (ADMIN or MASTER_ADMIN)
  */
 export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
   if (!req.user) {
@@ -123,8 +131,28 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction): v
     return;
   }
 
-  if (req.user.role !== 'ADMIN') {
+  if (!isAdminRole(req.user.role)) {
     res.status(403).json({ error: 'Forbidden: Administrator privileges required.', code: 'ADMIN_REQUIRED' });
+    return;
+  }
+
+  next();
+}
+
+/**
+ * Middleware: Enforce Master Administrator Privileges (MASTER_ADMIN only)
+ */
+export function requireMasterAdmin(req: Request, res: Response, next: NextFunction): void {
+  if (!req.user) {
+    res.status(401).json({ error: 'Unauthorized: Authentication required.', code: 'AUTH_REQUIRED' });
+    return;
+  }
+
+  if (!isMasterAdminRole(req.user.role)) {
+    res.status(403).json({
+      error: 'Forbidden: Master Administrator privileges required.',
+      code: 'MASTER_ADMIN_REQUIRED',
+    });
     return;
   }
 
@@ -142,7 +170,7 @@ export function requireHospitalOwnership(req: Request, res: Response, next: Next
   }
 
   // Superadmins have universal facility access
-  if (req.user.role === 'ADMIN') {
+  if (isAdminRole(req.user.role)) {
     next();
     return;
   }
@@ -180,7 +208,7 @@ export function requireResponderOwnership(req: Request, res: Response, next: Nex
   }
 
   // Superadmins have universal access
-  if (req.user.role === 'ADMIN') {
+  if (isAdminRole(req.user.role)) {
     next();
     return;
   }

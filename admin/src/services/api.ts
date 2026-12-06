@@ -7,33 +7,60 @@ const API_BASE = trimmedBase
   : '/api';
 
 let refreshInFlight: Promise<boolean> | null = null;
+let currentElevationTokenCache: string | null = null;
 
 async function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
-  const send = () => window.fetch(url, { ...init, credentials: 'include' });
-  const response = await send();
+  const buildHeaders = () => {
+    const merged = new Headers(init.headers || {});
+    if (currentElevationTokenCache && !merged.has('x-elevation-token')) {
+      merged.set('x-elevation-token', currentElevationTokenCache);
+    }
+    return merged;
+  };
+
+  const send = () => window.fetch(url, { ...init, headers: buildHeaders(), credentials: 'include' });
+  let response = await send();
   const path = new URL(url, window.location.href).pathname;
   const isAuthRequest =
     path.endsWith('/auth/login') ||
     path.endsWith('/auth/login/2fa') ||
-    path.endsWith('/auth/refresh');
+    path.endsWith('/auth/refresh') ||
+    path.endsWith('/auth/re-authenticate');
 
-  if (response.status !== 401 || isAuthRequest) {
-    return response;
+  if (response.status === 401 && !isAuthRequest) {
+    if (!refreshInFlight) {
+      refreshInFlight = window
+        .fetch(`${API_BASE}/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+        })
+        .then((refreshResponse) => refreshResponse.ok)
+        .finally(() => {
+          refreshInFlight = null;
+        });
+    }
+
+    if (await refreshInFlight) {
+      response = await send();
+    }
   }
 
-  if (!refreshInFlight) {
-    refreshInFlight = window
-      .fetch(`${API_BASE}/auth/refresh`, {
-        method: 'POST',
-        credentials: 'include',
-      })
-      .then((refreshResponse) => refreshResponse.ok)
-      .finally(() => {
-        refreshInFlight = null;
-      });
+  if (response.status === 403 && !isAuthRequest) {
+    const body = await response.clone().json().catch(() => null);
+    if (body?.code === 'REAUTH_REQUIRED' || body?.code === 'REAUTH_INVALID') {
+      const confirmedPassword = window.prompt(
+        'Confirm your administrator password to authorize this sensitive action:',
+      );
+      if (confirmedPassword) {
+        const elevated = await api.reauthenticate(confirmedPassword).catch(() => null);
+        if (elevated?.elevationToken) {
+          response = await send();
+        }
+      }
+    }
   }
 
-  return (await refreshInFlight) ? send() : response;
+  return response;
 }
 
 async function getCollection(path: string, key: string, errorMessage: string) {
@@ -408,6 +435,7 @@ export const api = {
 
   setElevationToken(token: string | null) {
     this.currentElevationToken = token;
+    currentElevationTokenCache = token;
   },
 
   async login(email: string, password: string, totpCode?: string) {

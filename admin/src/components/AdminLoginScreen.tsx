@@ -32,9 +32,9 @@ export function AdminLoginScreen({
     try {
       if (!tempToken) {
         const result = await api.login(email, password);
-        if (result.user?.role !== 'ADMIN') {
+        if (result.user?.role !== 'ADMIN' && result.user?.role !== 'MASTER_ADMIN') {
           await api.logout();
-          throw new Error('This portal requires an administrator account.');
+          throw new Error('This portal requires an administrator or master administrator account.');
         }
         if (!result.require2FA || !result.tempToken) {
           await onAuthenticated();
@@ -50,9 +50,9 @@ export function AdminLoginScreen({
       }
 
       const result = await api.complete2Fa(tempToken, totpCode);
-      if (result.user?.role !== 'ADMIN') {
+      if (result.user?.role !== 'ADMIN' && result.user?.role !== 'MASTER_ADMIN') {
         await api.logout();
-        throw new Error('This portal requires an administrator account.');
+        throw new Error('This portal requires an administrator or master administrator account.');
       }
       await onAuthenticated();
     } catch (loginError) {
@@ -129,7 +129,7 @@ export function AdminLoginScreen({
             <p className="mt-1 text-xs leading-relaxed text-slate-400">
               {tempToken
                 ? 'Enter the current 6-digit code from your authenticator app.'
-                : 'Sign in with your administrator account. Two-factor verification is required.'}
+                : 'Sign in with Master Admin or Administrator credentials. No 2FA required by default.'}
             </p>
           </div>
         </div>
@@ -161,7 +161,7 @@ export function AdminLoginScreen({
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
                   className="mt-2 w-full rounded-xl border border-slate-700 bg-[#070b14] px-4 py-3 text-white outline-none transition focus:border-cyan-400"
-                  placeholder="admin@example.com"
+                  placeholder="masteradmin@marco.gov"
                 />
               </label>
               <label className="block text-sm text-slate-300">

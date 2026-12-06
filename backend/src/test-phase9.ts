@@ -132,68 +132,31 @@ async function runPhase9Tests() {
     loginRateLimiter.clearAll();
 
     // -------------------------------------------------------------------------
-    // TEST 3: Admin Mandatory 2FA & RFC 6238 TOTP Flow
+    // TEST 3: Admin & Master Admin Direct Login (No Mandatory 2FA) + RBAC
     // -------------------------------------------------------------------------
-    console.log('\n--- 4. Testing Mandatory 2FA for Admin & RFC 6238 TOTP ---');
+    console.log('\n--- 4. Testing Admin & Master Admin Direct Login (No Mandatory 2FA) ---');
     const adminEmail = 'admin@aegis.gov';
+    const masterAdminEmail = 'masteradmin@marco.gov';
 
-    // Step A: Primary login returns 2FA Challenge
+    // Step A: Standard Admin logs in directly without mandatory 2FA challenge
     const adminLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: adminEmail, password: 'emergency123' }),
-    });
-    check('Admin login without 2FA code returns HTTP 200 challenge', adminLoginRes.status === 200);
-    const adminChallenge = await adminLoginRes.json();
-    check('Challenge indicates require2FA: true', adminChallenge.require2FA === true);
-    check('Temporary 5-minute challenge token issued', Boolean(adminChallenge.tempToken));
-
-    const adminDb = await db.queryOne<{
-      two_factor_secret: string;
-      is_2fa_enabled: number | boolean;
-    }>('SELECT two_factor_secret, is_2fa_enabled FROM users WHERE email = ?', [adminEmail]);
-    check('Admin has provisioned TOTP secret', Boolean(adminDb?.two_factor_secret));
-    if (!adminDb?.is_2fa_enabled) {
-      check(
-        'First-time admin challenge includes authenticator setup URI',
-        typeof adminChallenge.setupUri === 'string' &&
-          adminChallenge.setupUri.includes(adminDb!.two_factor_secret),
-      );
-    }
-
-    // Step B: Submit invalid 2FA code -> rejected
-    const bad2FaRes = await fetch(`${baseUrl}/api/auth/login/2fa`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tempToken: adminChallenge.tempToken, totpCode: '000000' }),
-    });
-    check('Invalid TOTP code rejected with HTTP 401', bad2FaRes.status === 401);
-
-    // Step C: Generate valid RFC 6238 TOTP code & complete verification
-    const validTotp = generateTotpCode(adminDb!.two_factor_secret);
-    const good2FaRes = await fetch(`${baseUrl}/api/auth/login/2fa`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        tempToken: adminChallenge.tempToken,
-        totpCode: validTotp,
-        deviceName: 'Admin Operations Mac',
+        email: adminEmail,
+        password: 'emergency123',
+        deviceName: 'Admin Operations Terminal',
       }),
     });
-    check('Valid TOTP code successfully completes 2FA login', good2FaRes.status === 200);
-
-    const adminSession = await good2FaRes.json();
+    check('Admin login succeeds directly with HTTP 200', adminLoginRes.status === 200);
+    const adminSession = await adminLoginRes.json();
+    check('Admin login does not require mandatory 2FA (require2FA === false)', adminSession.require2FA === false);
     check('Access token returned for Admin session', Boolean(adminSession.accessToken));
     check('Refresh token returned for Admin session', Boolean(adminSession.refreshToken));
     check('Admin role confirmed in authenticated user payload', adminSession.user.role === 'ADMIN');
-    const enabledAdmin = await db.queryOne<{ is_2fa_enabled: number | boolean }>(
-      'SELECT is_2fa_enabled FROM users WHERE email = ?',
-      [adminEmail],
-    );
-    check('Successful first-time admin TOTP verification enables 2FA', Boolean(enabledAdmin?.is_2fa_enabled));
 
-    // Verify Set-Cookie header contains httpOnly Secure cookies
-    const cookieHeader = good2FaRes.headers.get('set-cookie') || '';
+    // Step B: Verify Set-Cookie header contains httpOnly Secure cookies
+    const cookieHeader = adminLoginRes.headers.get('set-cookie') || '';
     check('httpOnly accessToken cookie sent in response header', cookieHeader.includes('accessToken='));
     check('httpOnly refreshToken cookie sent in response header', cookieHeader.includes('refreshToken='));
     check('SameSite=Strict cookie policy applied', cookieHeader.toLowerCase().includes('samesite=strict'));
@@ -206,6 +169,50 @@ async function runPhase9Tests() {
     check('Authenticated admin cookie grants protected metrics access', cookieMetricsRes.status === 200);
 
     const adminToken = adminSession.accessToken;
+
+    // Step C: Regular Admin cannot create ADMIN accounts
+    const forbiddenCreateAdminRes = await fetch(`${baseUrl}/api/admin/users`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        email: 'blocked-subadmin@marco.gov',
+        password: 'Password123!',
+        fullName: 'Blocked Admin',
+        phone: '+91-9800000099',
+        role: 'ADMIN',
+      }),
+    });
+    check('Regular ADMIN cannot create ADMIN accounts (HTTP 403)', forbiddenCreateAdminRes.status === 403);
+
+    // Step D: Master Admin logs in directly (no 2FA) & can create new ADMIN accounts
+    const masterLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: masterAdminEmail, password: 'Admin@123' }),
+    });
+    check('Master Admin login succeeds directly with HTTP 200', masterLoginRes.status === 200);
+    const masterSession = await masterLoginRes.json();
+    check('Master Admin role confirmed (MASTER_ADMIN)', masterSession.user?.role === 'MASTER_ADMIN');
+    check('Master Admin requires no mandatory 2FA', masterSession.require2FA === false);
+
+    const createSubAdminRes = await fetch(`${baseUrl}/api/admin/users`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${masterSession.accessToken}`,
+      },
+      body: JSON.stringify({
+        email: 'work-admin@marco.gov',
+        password: 'Password123!',
+        fullName: 'Work Duty Administrator',
+        phone: '+91-9800000088',
+        role: 'ADMIN',
+      }),
+    });
+    check('Master Admin can create new ADMIN account (HTTP 201)', createSubAdminRes.status === 201);
 
     // -------------------------------------------------------------------------
     // TEST 4: Staff Optional 2FA Lifecycle (Setup, Enable, Challenge, Disable)
@@ -250,6 +257,14 @@ async function runPhase9Tests() {
     });
     const staffChallenge = await staff2FaLogin.json();
     check('Staff login now requires 2FA challenge', staffChallenge.require2FA === true);
+
+    // Invalid TOTP code is rejected before completing staff 2FA login
+    const badStaff2FaRes = await fetch(`${baseUrl}/api/auth/login/2fa`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tempToken: staffChallenge.tempToken, totpCode: '000000' }),
+    });
+    check('Invalid TOTP code rejected with HTTP 401', badStaff2FaRes.status === 401);
 
     // Complete staff 2FA login
     const staffNewTotp = generateTotpCode(staffSecret);
@@ -305,21 +320,14 @@ async function runPhase9Tests() {
     });
     check('Token reuse revoked all active sessions for the compromised user', reRotatedCheck.status === 401);
 
-    // Re-login Admin for further tests
+    // Re-login Admin for further tests (direct login without mandatory 2FA)
     loginRateLimiter.clearAll();
     const reAdminRes = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: adminEmail, password: 'emergency123' }),
     });
-    const reAdminChallenge = await reAdminRes.json();
-    const adminActiveTotp = generateTotpCode(adminDb!.two_factor_secret);
-    const reAdmin2Fa = await fetch(`${baseUrl}/api/auth/login/2fa`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tempToken: reAdminChallenge.tempToken, totpCode: adminActiveTotp }),
-    });
-    const currentAdmin = await reAdmin2Fa.json();
+    const currentAdmin = await reAdminRes.json();
     const currentAdminToken = currentAdmin.accessToken;
 
     // -------------------------------------------------------------------------
@@ -355,14 +363,7 @@ async function runPhase9Tests() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: adminEmail, password: 'emergency123' }),
     });
-    const admChal = await reLoginAdm.json();
-    const admTotp = generateTotpCode(adminDb!.two_factor_secret);
-    const admFin = await fetch(`${baseUrl}/api/auth/login/2fa`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tempToken: admChal.tempToken, totpCode: admTotp }),
-    });
-    const admSession = await admFin.json();
+    const admSession = await reLoginAdm.json();
     const finalAdminToken = admSession.accessToken;
 
     // -------------------------------------------------------------------------

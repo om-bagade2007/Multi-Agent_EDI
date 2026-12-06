@@ -194,10 +194,6 @@ export class AuthService {
     const user = await db.queryOne('SELECT * FROM users WHERE id = ?', [userId]);
     if (!user) throw new Error('User not found');
 
-    if (user.role === 'ADMIN') {
-      throw new Error('2FA is strictly mandatory for Administrator accounts and cannot be disabled.');
-    }
-
     const isMatch = await bcrypt.compare(passwordVerify, user.password_hash);
     if (!isMatch) {
       throw new Error('Invalid password. Re-authentication failed.');
@@ -440,22 +436,13 @@ export class AuthService {
       throw new Error(`Invalid email or password. ${remaining} attempt(s) remaining before account lockout.`);
     }
 
-    const is2FaRequired = Boolean(user.is_2fa_enabled) || user.role === 'ADMIN';
+    const is2FaRequired = Boolean(user.is_2fa_enabled);
 
     if (is2FaRequired) {
       if (!options?.totpCode) {
         if (!user.two_factor_secret) {
           const { secret } = this.generateTotpSecret(user.email);
-          if (user.role === 'ADMIN') {
-            await db.run('UPDATE users SET two_factor_secret = ?, is_2fa_enabled = ? WHERE id = ?', [
-              secret,
-              db.bool(false),
-              user.id,
-            ]);
-            user.is_2fa_enabled = false;
-          } else {
-            await db.run('UPDATE users SET two_factor_secret = ? WHERE id = ?', [secret, user.id]);
-          }
+          await db.run('UPDATE users SET two_factor_secret = ? WHERE id = ?', [secret, user.id]);
           user.two_factor_secret = secret;
         }
 
@@ -479,9 +466,6 @@ export class AuthService {
           require2FA: true,
           tempToken,
           user: { id: user.id, email: user.email, role: user.role as UserRole },
-          ...(user.role === 'ADMIN' && !user.is_2fa_enabled
-            ? { setupUri: this.createTotpUri(user.two_factor_secret, user.email) }
-            : {}),
         };
       }
 
@@ -584,7 +568,7 @@ export class AuthService {
       throw new Error('Invalid 2FA code. Please verify the code on your authenticator device.');
     }
 
-    if (user.role === 'ADMIN' && !user.is_2fa_enabled) {
+    if (!user.is_2fa_enabled) {
       await db.run('UPDATE users SET is_2fa_enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [
         db.bool(true),
         user.id,

@@ -160,8 +160,9 @@ The admin portal requires an administrator account and RFC 6238 TOTP two-factor 
 
 | Role | Email | Password | Access Level |
 | :--- | :--- | :--- | :--- |
-| **Citizen (Flutter / Web)** | `citizen.user@aegis.gov` | `emergency123` | Citizen login, complaint/SOS filing & status tracking |
-| **Admin / Dispatcher** | `admin@aegis.gov` | `emergency123` | Full administrative control, Resolve & History (requires TOTP 2FA) |
+| **Master Admin** | `masteradmin@marco.gov` | `Admin@123` | Root authority: add/edit/remove Admins, grant Admin access & full system control (no mandatory 2FA) |
+| **Citizen (Flutter / Web)** | `citizen.user@aegis.gov` | `emergency123` | Citizen login/registration, complaint/SOS filing & status tracking |
+| **Admin / Dispatcher** | `admin@aegis.gov` | `emergency123` | Operational control, citizen verification, Resolve & History (no mandatory 2FA) |
 | **Hospital Staff** | `staff.central@hospital.aegis.gov` | `emergency123` | Hospital bed management & triage telemetry (`hosp-001`) |
 | **Police Operator** | `operator@police.aegis.gov` | `emergency123` | Police dispatch monitoring & force coordination (`pol-001`) |
 | **Fire Operator** | `dispatch@fire.aegis.gov` | `emergency123` | Fire apparatus & hazmat dispatch operations (`fire-001`) |

@@ -15,10 +15,14 @@ import {
   Search,
   Clock,
   Phone,
+  Crown,
+  Lock,
 } from 'lucide-react';
 
 interface UserManagementTabProps {
   users: any[];
+  currentUserRole?: string;
+  currentUserId?: string;
   onCreateUser: (data: any) => void;
   onUpdateUser: (id: string, data: any) => void;
   onVerifyUser: (id: string, status: 'VERIFIED' | 'REJECTED' | 'PENDING', notes?: string) => void;
@@ -28,10 +32,12 @@ interface UserManagementTabProps {
   onDeleteUser: (id: string) => void;
 }
 
-type UserFilter = 'ALL' | 'PENDING' | 'VERIFIED_CITIZENS' | 'STAFF' | 'DISABLED';
+type UserFilter = 'ALL' | 'ADMINS' | 'PENDING' | 'VERIFIED_CITIZENS' | 'STAFF' | 'DISABLED';
 
 export function UserManagementTab({
   users,
+  currentUserRole,
+  currentUserId,
   onCreateUser,
   onUpdateUser,
   onVerifyUser,
@@ -40,6 +46,7 @@ export function UserManagementTab({
   onToggleActive,
   onDeleteUser,
 }: UserManagementTabProps) {
+  const isMasterAdmin = currentUserRole === 'MASTER_ADMIN';
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showResetModal, setShowResetModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
@@ -71,11 +78,17 @@ export function UserManagementTab({
     [users],
   );
 
+  const adminCount = useMemo(
+    () => users.filter((u) => u.role === 'ADMIN' || u.role === 'MASTER_ADMIN').length,
+    [users],
+  );
+
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return users.filter((u) => {
       const verificationStatus =
         u.verificationStatus || (u.isVerified ? 'VERIFIED' : 'PENDING');
+      if (activeFilter === 'ADMINS' && u.role !== 'ADMIN' && u.role !== 'MASTER_ADMIN') return false;
       if (activeFilter === 'PENDING' && verificationStatus !== 'PENDING') return false;
       if (
         activeFilter === 'VERIFIED_CITIZENS' &&
@@ -147,6 +160,8 @@ export function UserManagementTab({
 
   const getRoleBadge = (role: string) => {
     switch (role) {
+      case 'MASTER_ADMIN':
+        return 'bg-amber-500/20 text-amber-300 border border-amber-500/40';
       case 'ADMIN':
         return 'bg-purple-500/20 text-purple-400 border border-purple-500/40';
       case 'HOSPITAL_STAFF':
@@ -201,6 +216,12 @@ export function UserManagementTab({
             <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center space-x-2">
               <Users className="w-4 h-4 text-indigo-400" />
               <span>User &amp; Citizen Verification Directory ({users.length})</span>
+              {isMasterAdmin && (
+                <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                  <Crown className="w-3 h-3" />
+                  <span>Master Admin Authority</span>
+                </span>
+              )}
               {pendingCount > 0 && (
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
                   {pendingCount} Pending Verification
@@ -208,7 +229,9 @@ export function UserManagementTab({
               )}
             </h3>
             <p className="text-xs text-slate-400">
-              Verify newly registered mobile citizens, edit profiles &amp; roles, suspend/activate accounts, reset passwords, or remove users.
+              {isMasterAdmin
+                ? 'Master Admin can create & manage Administrators, verify mobile citizens, and control system access.'
+                : 'Verify mobile citizens and manage responders/staff. Administrator accounts are managed by Master Admin.'}
             </p>
           </div>
 
@@ -227,6 +250,7 @@ export function UserManagementTab({
             {(
               [
                 ['ALL', `All (${users.length})`],
+                ['ADMINS', `Admins (${adminCount})`],
                 ['PENDING', `Pending Review (${pendingCount})`],
                 ['VERIFIED_CITIZENS', 'Verified Citizens'],
                 ['STAFF', 'Responders & Staff'],
@@ -286,10 +310,16 @@ export function UserManagementTab({
               filteredUsers.map((u) => {
                 const verificationStatus =
                   u.verificationStatus || (u.isVerified ? 'VERIFIED' : 'PENDING');
+                const isTargetAdmin = u.role === 'ADMIN' || u.role === 'MASTER_ADMIN';
+                const canManageTarget = isMasterAdmin || !isTargetAdmin;
+                const isSelf = currentUserId === u.id;
                 return (
                   <tr key={u.id} className="hover:bg-slate-800/40 transition-colors">
                     <td className="py-3.5 px-4">
-                      <p className="font-bold text-white">{u.fullName}</p>
+                      <p className="font-bold text-white flex items-center space-x-1.5">
+                        {u.role === 'MASTER_ADMIN' && <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+                        <span>{u.fullName}</span>
+                      </p>
                       <p className="text-[11px] text-slate-400">{u.email}</p>
                       {u.phone && (
                         <p className="text-[10px] text-slate-500 flex items-center space-x-1 mt-0.5">
@@ -342,6 +372,12 @@ export function UserManagementTab({
                       {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : 'Never logged in'}
                     </td>
                     <td className="py-3.5 px-4 text-right">
+                      {!canManageTarget ? (
+                        <span className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-[11px] text-slate-400">
+                          <Lock className="w-3 h-3 text-amber-400" />
+                          <span>Master Admin Only</span>
+                        </span>
+                      ) : (
                       <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                         {verificationStatus !== 'VERIFIED' && (
                           <button
@@ -354,7 +390,7 @@ export function UserManagementTab({
                           </button>
                         )}
 
-                        {verificationStatus !== 'REJECTED' && u.role !== 'ADMIN' && (
+                        {verificationStatus !== 'REJECTED' && !isTargetAdmin && (
                           <button
                             onClick={() => onVerifyUser(u.id, 'REJECTED')}
                             className="p-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/20 transition-colors"
@@ -383,26 +419,30 @@ export function UserManagementTab({
                           <KeyRound className="w-3.5 h-3.5" />
                         </button>
 
-                        <button
-                          onClick={() => onForceLogout(u.id)}
-                          className="p-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 transition-colors"
-                          title="Force Terminate Session"
-                        >
-                          <LogOut className="w-3.5 h-3.5" />
-                        </button>
+                        {!isSelf && (
+                          <button
+                            onClick={() => onForceLogout(u.id)}
+                            className="p-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 transition-colors"
+                            title="Force Terminate Session"
+                          >
+                            <LogOut className="w-3.5 h-3.5" />
+                          </button>
+                        )}
 
-                        <button
-                          onClick={() => onToggleActive(u.id, !u.isActive)}
-                          className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-all ${
-                            u.isActive
-                              ? 'bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20'
-                              : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20'
-                          }`}
-                        >
-                          {u.isActive ? 'Disable' : 'Enable'}
-                        </button>
+                        {!isSelf && (
+                          <button
+                            onClick={() => onToggleActive(u.id, !u.isActive)}
+                            className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-all ${
+                              u.isActive
+                                ? 'bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20'
+                                : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20'
+                            }`}
+                          >
+                            {u.isActive ? 'Disable' : 'Enable'}
+                          </button>
+                        )}
 
-                        {u.role !== 'ADMIN' && (
+                        {!isSelf && u.role !== 'MASTER_ADMIN' && (
                           <button
                             onClick={() => {
                               if (
@@ -420,6 +460,7 @@ export function UserManagementTab({
                           </button>
                         )}
                       </div>
+                      )}
                     </td>
                   </tr>
                 );
@@ -490,7 +531,8 @@ export function UserManagementTab({
                     <option value="POLICE_OPERATOR">POLICE_OPERATOR</option>
                     <option value="FIRE_OPERATOR">FIRE_OPERATOR</option>
                     <option value="DISASTER_COORDINATOR">DISASTER_COORDINATOR</option>
-                    <option value="ADMIN">ADMIN</option>
+                    {isMasterAdmin && <option value="ADMIN">ADMIN (Admin Access)</option>}
+                    {isMasterAdmin && <option value="MASTER_ADMIN">MASTER_ADMIN</option>}
                   </select>
                 </div>
 
@@ -571,7 +613,8 @@ export function UserManagementTab({
                     <option value="POLICE_OPERATOR">POLICE_OPERATOR</option>
                     <option value="FIRE_OPERATOR">FIRE_OPERATOR</option>
                     <option value="DISASTER_COORDINATOR">DISASTER_COORDINATOR</option>
-                    <option value="ADMIN">ADMIN</option>
+                    {isMasterAdmin && <option value="ADMIN">ADMIN (Admin Access)</option>}
+                    {isMasterAdmin && <option value="MASTER_ADMIN">MASTER_ADMIN</option>}
                   </select>
                 </div>
 

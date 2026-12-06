@@ -940,7 +940,7 @@ export class AdminService {
         data.phone,
         data.role,
         data.organizationId || null,
-        db.bool(data.role === 'ADMIN'),
+        db.bool(false),
         0,
         db.bool(true),
         db.bool(true),

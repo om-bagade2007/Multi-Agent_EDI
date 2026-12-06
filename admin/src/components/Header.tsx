@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { RefreshCw, BellRing, LogOut, Settings, Monitor, Sun, Moon } from 'lucide-react';
+import { RefreshCw, BellRing, LogOut, Settings, Monitor, Sun, Moon, Crown } from 'lucide-react';
 import type { ThemePreference } from '../theme';
 
 interface HeaderProps {
   title: string;
   subtitle: string;
+  userRole?: string;
   isLoading: boolean;
   onRefresh: () => void;
   onOpenBroadcast: () => void;
@@ -18,6 +19,7 @@ interface HeaderProps {
 export function Header({
   title,
   subtitle,
+  userRole,
   isLoading,
   onRefresh,
   onOpenBroadcast,
@@ -54,6 +56,12 @@ export function Header({
       </div>
 
       <div className="flex items-center space-x-3">
+        {userRole === 'MASTER_ADMIN' && (
+          <div className="hidden sm:flex items-center space-x-1.5 px-3 py-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 text-amber-300 text-xs font-bold">
+            <Crown className="w-3.5 h-3.5" />
+            <span>MASTER ADMIN</span>
+          </div>
+        )}
         <div
           className={`flex items-center space-x-2 px-3 py-1.5 rounded-full border text-xs font-semibold ${
             realtimeStatus === 'CONNECTED'

@@ -19,6 +19,8 @@ import {
   optionalAuthenticateUser,
   authorizeRoles,
   requireAdmin,
+  isAdminRole,
+  isMasterAdminRole,
   requireHospitalOwnership,
   requireResponderOwnership,
   requireReauthentication,
@@ -1534,7 +1536,16 @@ export function createApp() {
       if (!email || !password || !fullName || !role) {
         return res.status(400).json({ error: 'email, password, fullName, and role are required' });
       }
-      const user = await adminService.createUser({ email, password, fullName, phone: phone || '', role, organizationId }, operator);
+      if (isAdminRole(role) && !isMasterAdminRole(req.user?.role)) {
+        return res.status(403).json({
+          error: 'Forbidden: Only Master Admin can create Administrator or Master Admin accounts.',
+          code: 'MASTER_ADMIN_REQUIRED',
+        });
+      }
+      const user = await adminService.createUser(
+        { email, password, fullName, phone: phone || '', role, organizationId },
+        operator || req.user?.email
+      );
       return res.status(201).json(user);
     } catch (err: any) {
       return res.status(400).json({ error: err.message });
@@ -1543,7 +1554,23 @@ export function createApp() {
 
   app.put('/api/admin/users/:id', async (req: Request, res: Response) => {
     try {
-      const updated = await adminService.updateUser(req.params.id, req.body, req.body.operator);
+      const targetUser = await db.queryOne<{ role: string }>('SELECT role FROM users WHERE id = ?', [req.params.id]);
+      if (!targetUser) return res.status(404).json({ error: 'User not found' });
+
+      if ((isAdminRole(targetUser.role) || isAdminRole(req.body?.role)) && !isMasterAdminRole(req.user?.role)) {
+        return res.status(403).json({
+          error: 'Forbidden: Only Master Admin can modify Administrator accounts or grant Admin roles.',
+          code: 'MASTER_ADMIN_REQUIRED',
+        });
+      }
+      if (
+        req.params.id === req.user?.userId &&
+        (req.body?.isActive === false || (req.body?.role && req.body.role !== 'MASTER_ADMIN'))
+      ) {
+        return res.status(400).json({ error: 'Master Admin cannot deactivate or demote their own active account.' });
+      }
+
+      const updated = await adminService.updateUser(req.params.id, req.body, req.body.operator || req.user?.email);
       if (!updated) return res.status(404).json({ error: 'User not found' });
       return res.json(updated);
     } catch (err: any) {
@@ -1553,11 +1580,21 @@ export function createApp() {
 
   app.post('/api/admin/users/:id/verify', validateBody(VerifyUserSchema), async (req: Request, res: Response) => {
     try {
+      const targetUser = await db.queryOne<{ role: string }>('SELECT role FROM users WHERE id = ?', [req.params.id]);
+      if (!targetUser) return res.status(404).json({ error: 'User not found' });
+
+      if (isAdminRole(targetUser.role) && !isMasterAdminRole(req.user?.role)) {
+        return res.status(403).json({
+          error: 'Forbidden: Only Master Admin can change verification status of Administrator accounts.',
+          code: 'MASTER_ADMIN_REQUIRED',
+        });
+      }
+
       const { status, notes, operator } = req.body;
       const updated = await adminService.verifyUser(
         req.params.id,
         status,
-        operator || req.user?.email || 'admin@aegis.gov',
+        operator || req.user?.email || 'masteradmin@marco.gov',
         notes
       );
       if (!updated) return res.status(404).json({ error: 'User not found' });
@@ -1569,9 +1606,19 @@ export function createApp() {
 
   app.post('/api/admin/users/:id/reset-password', requireReauthentication, async (req: Request, res: Response) => {
     try {
+      const targetUser = await db.queryOne<{ role: string }>('SELECT role FROM users WHERE id = ?', [req.params.id]);
+      if (!targetUser) return res.status(404).json({ error: 'User not found' });
+
+      if (isAdminRole(targetUser.role) && !isMasterAdminRole(req.user?.role)) {
+        return res.status(403).json({
+          error: 'Forbidden: Only Master Admin can reset Administrator passwords.',
+          code: 'MASTER_ADMIN_REQUIRED',
+        });
+      }
+
       const { newPassword, operator } = req.body;
       if (!newPassword) return res.status(400).json({ error: 'newPassword is required' });
-      const ok = await adminService.resetUserPassword(req.params.id, newPassword, operator);
+      const ok = await adminService.resetUserPassword(req.params.id, newPassword, operator || req.user?.email);
       if (!ok) return res.status(404).json({ error: 'User not found' });
       return res.json({ message: 'Password reset successfully' });
     } catch (err: any) {
@@ -1581,7 +1628,17 @@ export function createApp() {
 
   app.post('/api/admin/users/:id/force-logout', requireReauthentication, async (req: Request, res: Response) => {
     try {
-      const ok = await adminService.forceUserLogout(req.params.id, req.body.operator);
+      const targetUser = await db.queryOne<{ role: string }>('SELECT role FROM users WHERE id = ?', [req.params.id]);
+      if (!targetUser) return res.status(404).json({ error: 'User not found' });
+
+      if (isAdminRole(targetUser.role) && !isMasterAdminRole(req.user?.role)) {
+        return res.status(403).json({
+          error: 'Forbidden: Only Master Admin can force-logout Administrator accounts.',
+          code: 'MASTER_ADMIN_REQUIRED',
+        });
+      }
+
+      const ok = await adminService.forceUserLogout(req.params.id, req.body.operator || req.user?.email);
       if (!ok) return res.status(404).json({ error: 'User not found' });
       return res.json({ message: 'User session terminated' });
     } catch (err: any) {
@@ -1591,6 +1648,19 @@ export function createApp() {
 
   app.delete('/api/admin/users/:id', requireReauthentication, async (req: Request, res: Response) => {
     try {
+      const targetUser = await db.queryOne<{ role: string }>('SELECT role FROM users WHERE id = ?', [req.params.id]);
+      if (!targetUser) return res.status(404).json({ error: 'User not found' });
+
+      if (isAdminRole(targetUser.role) && !isMasterAdminRole(req.user?.role)) {
+        return res.status(403).json({
+          error: 'Forbidden: Only Master Admin can delete or deactivate Administrator accounts.',
+          code: 'MASTER_ADMIN_REQUIRED',
+        });
+      }
+      if (req.params.id === req.user?.userId) {
+        return res.status(400).json({ error: 'Cannot delete or deactivate your own active administrator account.' });
+      }
+
       const operator = (req.query.operator as string) || req.user?.email || undefined;
       if (req.query.permanent === 'true') {
         const deleted = await adminService.deleteUser(req.params.id, operator);

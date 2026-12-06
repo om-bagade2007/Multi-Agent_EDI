@@ -82,7 +82,11 @@ export class SocketService {
           socket.emit('auth_error', { message: 'Authentication required to subscribe to role channel' });
           return;
         }
-        if (socket.data.user.role !== 'ADMIN' && socket.data.user.role !== role) {
+        if (
+          socket.data.user.role !== 'ADMIN' &&
+          socket.data.user.role !== 'MASTER_ADMIN' &&
+          socket.data.user.role !== role
+        ) {
           socket.emit('auth_error', { message: `Forbidden: Cannot subscribe to ${role} channel` });
           return;
         }
