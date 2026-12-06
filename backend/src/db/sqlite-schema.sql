@@ -23,6 +23,10 @@ CREATE TABLE IF NOT EXISTS users (
     failed_login_attempts INTEGER DEFAULT 0,
     lockout_until TEXT,
     is_active INTEGER DEFAULT 1,
+    is_verified INTEGER DEFAULT 0,
+    verification_status TEXT DEFAULT 'PENDING',
+    verified_at TEXT,
+    verified_by TEXT,
     last_login_at TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP

@@ -8,17 +8,17 @@ class ServerSettingsScreen extends StatefulWidget {
   const ServerSettingsScreen({
     super.key,
     required this.api,
-    required this.onUrlChanged,
     this.session,
     this.onSignedOut,
+    this.onSessionUpdated,
     this.themeMode = ThemeMode.system,
     this.onThemeModeChanged,
   });
 
   final AegisApi api;
-  final VoidCallback onUrlChanged;
   final CitizenSession? session;
   final VoidCallback? onSignedOut;
+  final ValueChanged<CitizenSession>? onSessionUpdated;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode>? onThemeModeChanged;
 
@@ -27,12 +27,11 @@ class ServerSettingsScreen extends StatefulWidget {
 }
 
 class _ServerSettingsScreenState extends State<ServerSettingsScreen> {
-  final _urlController = TextEditingController();
-  bool _loading = true;
   bool _checking = false;
+  bool _refreshingProfile = false;
   bool _signingOut = false;
-  String? _message;
   bool _connected = false;
+  String _statusMessage = 'Checking MARCO Cloud connection...';
 
   late ThemeMode _selectedThemeMode;
 
@@ -40,7 +39,7 @@ class _ServerSettingsScreenState extends State<ServerSettingsScreen> {
   void initState() {
     super.initState();
     _selectedThemeMode = widget.themeMode;
-    _loadUrl();
+    _checkCloudConnection();
   }
 
   @override
@@ -51,73 +50,45 @@ class _ServerSettingsScreenState extends State<ServerSettingsScreen> {
     }
   }
 
-  @override
-  void dispose() {
-    _urlController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadUrl() async {
+  Future<void> _checkCloudConnection() async {
+    setState(() {
+      _checking = true;
+      _statusMessage = 'Checking MARCO Cloud connection...';
+    });
     try {
-      final url = await widget.api.getApiBaseUrl();
-      if (!mounted) return;
-      _urlController.text = url;
-      setState(() {
-        _loading = false;
-        _message = 'Checking connection to $url…';
-      });
-      try {
-        await widget.api.checkServer();
-        if (!mounted) return;
-        setState(() {
-          _connected = true;
-          _message = 'Automatically connected to MARCO Cloud ($url).';
-        });
-      } catch (_) {
-        if (!mounted) return;
-        setState(() {
-          _connected = false;
-          _message = 'Waking up $url (Render free tier may take ~30s)…';
-        });
-      }
-    } catch (error) {
+      await widget.api.checkServer();
       if (!mounted) return;
       setState(() {
-        _loading = false;
-        _message = 'Could not load server address: $error';
+        _connected = true;
+        _statusMessage = 'Connected to MARCO Cloud Backend.';
       });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _connected = false;
+        _statusMessage =
+            'Waking MARCO Cloud (Render free tier may take ~30s). Tap retry if needed.';
+      });
+    } finally {
+      if (mounted) setState(() => _checking = false);
     }
   }
 
-  Future<void> _saveAndCheck() async {
-    setState(() {
-      _checking = true;
-      _message = null;
-      _connected = false;
-    });
+  Future<void> _refreshVerificationStatus() async {
+    setState(() => _refreshingProfile = true);
     try {
-      await widget.api.setApiBaseUrl(_urlController.text);
-      widget.onUrlChanged();
-      if (!mounted) return;
-      setState(() => _message = 'Server address saved. Checking connection…');
-      try {
-        await widget.api.checkServer();
-        if (!mounted) return;
-        setState(() {
-          _connected = true;
-          _message = 'Connected to the MARCO backend.';
-        });
-      } catch (error) {
-        if (!mounted) return;
-        setState(
-          () => _message = 'Address saved, but connection failed: $error',
-        );
+      final updated = await widget.api.refreshCurrentProfile();
+      if (updated != null && mounted) {
+        widget.onSessionUpdated?.call(updated);
       }
     } catch (error) {
-      if (!mounted) return;
-      setState(() => _message = '$error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not refresh profile: $error')),
+        );
+      }
     } finally {
-      if (mounted) setState(() => _checking = false);
+      if (mounted) setState(() => _refreshingProfile = false);
     }
   }
 
@@ -132,6 +103,29 @@ class _ServerSettingsScreenState extends State<ServerSettingsScreen> {
     }
   }
 
+  Widget _buildVerificationBadge(CitizenUser user) {
+    switch (user.verificationStatus) {
+      case 'VERIFIED':
+        return const Chip(
+          avatar: Icon(Icons.verified, size: 16, color: Colors.green),
+          label: Text('Verified Citizen'),
+          visualDensity: VisualDensity.compact,
+        );
+      case 'REJECTED':
+        return const Chip(
+          avatar: Icon(Icons.cancel, size: 16, color: Colors.redAccent),
+          label: Text('Verification Rejected'),
+          visualDensity: VisualDensity.compact,
+        );
+      default:
+        return const Chip(
+          avatar: Icon(Icons.hourglass_top, size: 16, color: Colors.amber),
+          label: Text('Pending Verification'),
+          visualDensity: VisualDensity.compact,
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final session = widget.session;
@@ -143,7 +137,7 @@ class _ServerSettingsScreenState extends State<ServerSettingsScreen> {
                 padding: EdgeInsets.all(8),
                 child: MarcoBadge(),
               ),
-        title: Text(session == null ? 'Settings & Server' : 'Account & Settings'),
+        title: Text(session == null ? 'Theme & Settings' : 'Account & Settings'),
       ),
       body: ListView(
         padding: const EdgeInsets.all(20),
@@ -235,11 +229,37 @@ class _ServerSettingsScreenState extends State<ServerSettingsScreen> {
                             ],
                           ),
                         ),
-                        const Chip(label: Text('CITIZEN')),
+                        IconButton(
+                          tooltip: 'Refresh verification status',
+                          onPressed: _refreshingProfile
+                              ? null
+                              : _refreshVerificationStatus,
+                          icon: _refreshingProfile
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.refresh),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        const Chip(
+                          label: Text('CITIZEN'),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        _buildVerificationBadge(session.user),
                       ],
                     ),
                     if (session.user.phone.isNotEmpty) ...[
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
                       Text('Phone: ${session.user.phone}'),
                     ],
                     const SizedBox(height: 14),
@@ -257,90 +277,30 @@ class _ServerSettingsScreenState extends State<ServerSettingsScreen> {
                 ),
               ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
           ],
-          const Text(
-            'Cloud Backend (Auto-Connected)',
-            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'The app connects automatically to the live Render cloud backend on startup. Use the options below only if switching to a local test server.',
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              ActionChip(
-                avatar: const Icon(Icons.cloud_done_outlined, size: 16),
-                label: const Text('Live Cloud (Render)'),
-                onPressed: _loading || _checking
-                    ? null
-                    : () => setState(
-                          () => _urlController.text =
-                              'https://aegis-backend-s1fu.onrender.com',
-                        ),
+          Card(
+            child: ListTile(
+              leading: _checking
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(
+                      _connected ? Icons.cloud_done : Icons.cloud_sync,
+                      color: _connected ? Colors.green : Colors.amber,
+                    ),
+              title: Text(_statusMessage),
+              subtitle: const Text(ApiClient.defaultRenderBaseUrl),
+              trailing: IconButton(
+                tooltip: 'Check cloud connection',
+                onPressed: _checking ? null : _checkCloudConnection,
+                icon: const Icon(Icons.refresh),
               ),
-              ActionChip(
-                avatar: const Icon(Icons.phone_android, size: 16),
-                label: const Text('Emulator (10.0.2.2)'),
-                onPressed: _loading || _checking
-                    ? null
-                    : () => setState(
-                          () => _urlController.text = 'http://10.0.2.2:5000',
-                        ),
-              ),
-              ActionChip(
-                avatar: const Icon(Icons.usb, size: 16),
-                label: const Text('USB (127.0.0.1)'),
-                onPressed: _loading || _checking
-                    ? null
-                    : () => setState(
-                          () => _urlController.text = 'http://127.0.0.1:5000',
-                        ),
-              ),
-            ],
+            ),
           ),
           const SizedBox(height: 16),
-          TextField(
-            controller: _urlController,
-            enabled: !_loading && !_checking,
-            keyboardType: TextInputType.url,
-            autocorrect: false,
-            textInputAction: TextInputAction.done,
-            onSubmitted: (_) => _checking ? null : _saveAndCheck(),
-            decoration: const InputDecoration(
-              labelText: 'Backend URL',
-              hintText: 'http://192.168.1.20:5000',
-              prefixIcon: Icon(Icons.link),
-            ),
-          ),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: _loading || _checking ? null : _saveAndCheck,
-            icon: _checking
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.wifi_tethering),
-            label: Text(_checking ? 'Checking…' : 'Save and test connection'),
-          ),
-          if (_message != null) ...[
-            const SizedBox(height: 14),
-            Card(
-              child: ListTile(
-                leading: Icon(
-                  _connected ? Icons.check_circle : Icons.info_outline,
-                  color: _connected ? Colors.greenAccent : Colors.amber,
-                ),
-                title: Text(_message!),
-              ),
-            ),
-          ],
-          const SizedBox(height: 24),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -348,37 +308,12 @@ class _ServerSettingsScreenState extends State<ServerSettingsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Using a USB-connected Android phone',
+                    'About MARCO Citizen',
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   const Text(
-                    'Start the backend on your computer, then run this in another PowerShell window:',
-                  ),
-                  const SizedBox(height: 8),
-                  const SelectableText('adb reverse tcp:5000 tcp:5000'),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Set the URL above to http://127.0.0.1:5000 and tap “Save and test connection”.',
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Using the same Wi-Fi network',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Use your computer’s Wi-Fi IPv4 address and port 5000, for example http://192.168.1.20:5000. Do not use 10.0.2.2 on a physical phone; that address is only for the Android emulator. Allow port 5000 through the computer firewall if prompted.',
+                    'MARCO connects directly to the cloud emergency gateway (Render + Neon PostgreSQL) to deliver real-time SOS alerts, multi-agent dispatch updates, and citizen account verification.',
                   ),
                 ],
               ),

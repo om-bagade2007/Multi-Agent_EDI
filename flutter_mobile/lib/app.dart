@@ -97,6 +97,7 @@ class _AegisAppState extends State<AegisApp> {
         session: _session!,
         themeMode: _themeMode,
         onThemeModeChanged: _updateThemeMode,
+        onSessionUpdated: (updated) => setState(() => _session = updated),
         onSignedOut: () => setState(() => _session = null),
       );
     }
@@ -174,6 +175,7 @@ class AegisHome extends StatefulWidget {
     required this.locationService,
     required this.session,
     required this.onSignedOut,
+    this.onSessionUpdated,
     this.themeMode = ThemeMode.system,
     this.onThemeModeChanged,
   });
@@ -182,6 +184,7 @@ class AegisHome extends StatefulWidget {
   final LocationService locationService;
   final CitizenSession session;
   final VoidCallback onSignedOut;
+  final ValueChanged<CitizenSession>? onSessionUpdated;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode>? onThemeModeChanged;
 
@@ -211,7 +214,7 @@ class _AegisHomeState extends State<AegisHome> {
         session: widget.session,
         themeMode: widget.themeMode,
         onThemeModeChanged: widget.onThemeModeChanged,
-        onUrlChanged: () => setState(() => _dataRevision++),
+        onSessionUpdated: widget.onSessionUpdated,
         onSignedOut: widget.onSignedOut,
       ),
     ];

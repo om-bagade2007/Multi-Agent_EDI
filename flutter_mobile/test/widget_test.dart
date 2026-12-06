@@ -5,7 +5,7 @@ import 'package:aegis_emergency_mobile/screens/sos_screen.dart';
 import 'package:aegis_emergency_mobile/services/api_client.dart';
 import 'package:aegis_emergency_mobile/services/location_service.dart';
 import 'package:flutter/material.dart'
-    show AxisDirection, Brightness, Scrollable, TextField, Theme;
+    show AxisDirection, Brightness, Icons, Scrollable, Theme;
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -23,17 +23,18 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Login page renders MARCO branding, sample citizen credentials & no responder UI
+      // Login page renders MARCO branding, no Server button, sample citizen credentials & no responder UI
       expect(find.text('MARCO Citizen Portal'), findsOneWidget);
+      expect(find.text('Server'), findsNothing);
       expect(find.text('Citizen Sign In'), findsOneWidget);
-      expect(find.text('Email: citizen.user@aegis.gov'), findsOneWidget);
       expect(find.text('Responder'), findsNothing);
 
-      // Server & Theme settings are accessible from login screen before signing in
-      await tester.tap(find.text('Server'));
+      // Theme & Settings screen is accessible from login screen before signing in
+      await tester.tap(find.byIcon(Icons.settings_outlined));
       await tester.pumpAndSettle();
       expect(find.text('Appearance & Theme'), findsOneWidget);
       expect(find.text('System'), findsOneWidget);
+      expect(find.text('Save and test connection'), findsNothing);
       await tester.tap(find.text('Light'));
       await tester.pumpAndSettle();
       expect(api.themePreference, 'light');
@@ -49,36 +50,14 @@ void main() {
         Brightness.dark,
       );
 
-      await tester.enterText(
-        find.byWidgetPredicate(
-          (widget) =>
-              widget is TextField &&
-              widget.decoration?.labelText == 'Backend URL',
-        ),
-        'http://127.0.0.1:5000',
-      );
-      final serverScrollable = find
-          .descendant(
-            of: find.byType(ServerSettingsScreen),
-            matching: find.byType(Scrollable),
-          )
-          .first;
-      await tester.scrollUntilVisible(
-        find.text('Save and test connection'),
-        150,
-        scrollable: serverScrollable,
-      );
-      await tester.tap(find.text('Save and test connection'));
-      await tester.pumpAndSettle();
-      expect(api.apiBaseUrl, 'http://127.0.0.1:5000');
-      await tester.scrollUntilVisible(
-        find.text('Connected to the MARCO backend.'),
-        150,
-        scrollable: serverScrollable,
-      );
-      expect(find.text('Connected to the MARCO backend.'), findsOneWidget);
-
       await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // Switch to Register mode and verify registration fields render
+      await tester.tap(find.text('Register'));
+      await tester.pumpAndSettle();
+      expect(find.text('Confirm Password'), findsOneWidget);
+      await tester.tap(find.text('Sign In'));
       await tester.pumpAndSettle();
 
       // Demo sign-in navigates to citizen-only tabs (no Responder or Hospitals tabs)
@@ -88,6 +67,7 @@ void main() {
         scrollable: verticalScrollable,
       );
       await tester.pumpAndSettle();
+      expect(find.text('Email: citizen.user@aegis.gov'), findsOneWidget);
       await tester.tap(find.text('Demo Sign In'));
       await tester.pumpAndSettle();
 
@@ -218,10 +198,39 @@ class _FakeApi implements AegisApi {
         fullName: 'Priya Sharma (Citizen)',
         phone: '+91-9800000007',
         role: 'CITIZEN',
+        isVerified: true,
+        verificationStatus: 'VERIFIED',
       ),
     );
     return _session!;
   }
+
+  @override
+  Future<CitizenSession> registerCitizen({
+    required String fullName,
+    required String email,
+    required String phone,
+    required String password,
+  }) async {
+    loggedInEmail = email;
+    _session = CitizenSession(
+      accessToken: 'reg-token',
+      refreshToken: 'reg-refresh-token',
+      user: CitizenUser(
+        id: 'usr-cit-new',
+        email: email,
+        fullName: fullName,
+        phone: phone,
+        role: 'CITIZEN',
+        isVerified: false,
+        verificationStatus: 'PENDING',
+      ),
+    );
+    return _session!;
+  }
+
+  @override
+  Future<CitizenSession?> refreshCurrentProfile() async => _session;
 
   @override
   Future<void> logoutCitizen() async {

@@ -46,6 +46,49 @@ void main() {
       expect(restored?.user.fullName, 'Priya Sharma (Citizen)');
     });
 
+    test('registers citizen account with PENDING verification and stores session', () async {
+      final sessionStore = _MemorySessionStore();
+      late http.Request capturedRequest;
+      final client = ApiClient(
+        baseUrl: ApiClient.defaultRenderBaseUrl,
+        client: MockClient((request) async {
+          capturedRequest = request;
+          return http.Response(
+            jsonEncode({
+              'require2FA': false,
+              'accessToken': 'new-cit-jwt',
+              'refreshToken': 'new-cit-refresh',
+              'user': {
+                'id': 'usr-cit-999',
+                'email': 'ananya.patil@example.com',
+                'fullName': 'Ananya Patil',
+                'phone': '+91-9822001122',
+                'role': 'CITIZEN',
+                'isVerified': false,
+                'verificationStatus': 'PENDING',
+              },
+            }),
+            201,
+          );
+        }),
+        sessionStore: sessionStore,
+      );
+
+      final session = await client.registerCitizen(
+        fullName: 'Ananya Patil',
+        email: 'ananya.patil@example.com',
+        phone: '+91-9822001122',
+        password: 'Password123',
+      );
+
+      expect(capturedRequest.url.path, '/api/auth/register');
+      expect(session.user.fullName, 'Ananya Patil');
+      expect(session.user.role, 'CITIZEN');
+      expect(session.user.isVerified, isFalse);
+      expect(session.user.verificationStatus, 'PENDING');
+      expect(sessionStore.token, 'new-cit-jwt');
+    });
+
     test('rejects non-citizen account logins in citizen app', () async {
       final sessionStore = _MemorySessionStore();
       final client = ApiClient(

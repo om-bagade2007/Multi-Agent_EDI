@@ -6,13 +6,9 @@ import 'services/location_service.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  const apiBaseUrl = String.fromEnvironment(
-    'API_BASE_URL',
-    defaultValue: 'https://aegis-backend-s1fu.onrender.com',
-  );
   runApp(
     AegisApp(
-      api: ApiClient(baseUrl: apiBaseUrl),
+      api: ApiClient(baseUrl: ApiClient.defaultRenderBaseUrl),
       locationService: GeolocatorLocationService(),
     ),
   );

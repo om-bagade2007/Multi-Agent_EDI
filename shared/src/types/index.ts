@@ -394,6 +394,10 @@ export interface User {
   failedLoginAttempts: number;
   lockoutUntil?: string;
   isActive: boolean;
+  isVerified?: boolean;
+  verificationStatus?: 'PENDING' | 'VERIFIED' | 'REJECTED';
+  verifiedAt?: string;
+  verifiedBy?: string;
   lastLoginAt?: string;
   createdAt: string;
   updatedAt: string;

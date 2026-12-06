@@ -49,6 +49,10 @@ CREATE TABLE IF NOT EXISTS users (
     failed_login_attempts INT DEFAULT 0,
     lockout_until TIMESTAMPTZ,
     is_active BOOLEAN DEFAULT TRUE,
+    is_verified BOOLEAN DEFAULT FALSE,
+    verification_status VARCHAR(20) DEFAULT 'PENDING',
+    verified_at TIMESTAMPTZ,
+    verified_by VARCHAR(255),
     last_login_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()

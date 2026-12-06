@@ -241,6 +241,29 @@ export const LoginSchema = z.object({
   deviceName: z.string().max(100).optional(),
 });
 
+export const RegisterCitizenSchema = z.object({
+  fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(150),
+  email: z.string().trim().email('Enter a valid email address').max(150),
+  phone: z
+    .string()
+    .trim()
+    .min(7, 'Enter a valid phone number')
+    .max(20, 'Phone number is too long')
+    .regex(/^[+0-9()\-\s]+$/, 'Phone number contains invalid characters'),
+  password: z
+    .string()
+    .min(8, 'Password must be at least 8 characters long')
+    .max(128, 'Password is too long'),
+  deviceId: z.string().max(100).optional(),
+  deviceName: z.string().max(100).optional(),
+});
+
+export const VerifyUserSchema = z.object({
+  status: z.enum(['VERIFIED', 'REJECTED', 'PENDING']),
+  notes: z.string().max(500).optional(),
+  operator: z.string().max(150).optional(),
+});
+
 export const TwoFactorLoginSchema = z.object({
   tempToken: z.string().min(10, 'tempToken is required'),
   totpCode: z.string().length(6, 'TOTP code must be exactly 6 digits'),

@@ -222,8 +222,116 @@ export class AuthService {
   }
 
   // ---------------------------------------------------------------------------
-  // 3. User Authentication & Login Pipeline (Brute-Force & Lockout Guard)
+  // 3. User Registration & Authentication Pipeline (Brute-Force & Lockout Guard)
   // ---------------------------------------------------------------------------
+  public formatSafeUser(user: any, lastLoginAtOverride?: string): Omit<User, 'passwordHash' | 'twoFactorSecret'> {
+    return {
+      id: user.id,
+      email: user.email,
+      fullName: user.full_name,
+      phone: user.phone,
+      role: user.role as UserRole,
+      organizationId: user.organization_id,
+      is2FAEnabled: Boolean(user.is_2fa_enabled),
+      failedLoginAttempts: Number(user.failed_login_attempts || 0),
+      isActive: Boolean(user.is_active),
+      isVerified: Boolean(user.is_verified),
+      verificationStatus: (user.verification_status || (user.is_verified ? 'VERIFIED' : 'PENDING')) as
+        | 'PENDING'
+        | 'VERIFIED'
+        | 'REJECTED',
+      verifiedAt: user.verified_at || undefined,
+      verifiedBy: user.verified_by || undefined,
+      lastLoginAt: lastLoginAtOverride || user.last_login_at,
+      createdAt: user.created_at,
+      updatedAt: user.updated_at,
+    };
+  }
+
+  public async registerCitizen(
+    data: {
+      fullName: string;
+      email: string;
+      phone: string;
+      password: string;
+    },
+    options?: {
+      ipAddress?: string;
+      userAgent?: string;
+      deviceId?: string;
+      deviceName?: string;
+    }
+  ): Promise<{
+    require2FA: false;
+    user: Omit<User, 'passwordHash' | 'twoFactorSecret'>;
+    accessToken: string;
+    refreshToken: string;
+    sessionId: string;
+  }> {
+    const cleanEmail = data.email.toLowerCase().trim();
+    const existing = await db.queryOne('SELECT id FROM users WHERE email = ?', [cleanEmail]);
+    if (existing) {
+      throw new Error('An account with this email already exists. Please sign in instead.');
+    }
+
+    const id = `usr-cit-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+    const passwordHash = await bcrypt.hash(data.password, 10);
+    const nowIso = new Date().toISOString();
+
+    await db.run(
+      `INSERT INTO users (
+        id, email, password_hash, full_name, phone, role, organization_id,
+        is_2fa_enabled, failed_login_attempts, is_active, is_verified, verification_status,
+        last_login_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        cleanEmail,
+        passwordHash,
+        data.fullName.trim(),
+        data.phone.trim(),
+        'CITIZEN',
+        null,
+        db.bool(false),
+        0,
+        db.bool(true),
+        db.bool(false),
+        'PENDING',
+        nowIso,
+        nowIso,
+        nowIso,
+      ]
+    );
+
+    const created = await db.queryOne('SELECT * FROM users WHERE id = ?', [id]);
+    if (!created) {
+      throw new Error('Failed to create citizen account');
+    }
+
+    const { accessToken, refreshToken, sessionId } = await this.createSession(created, options);
+
+    await adminService.logAudit({
+      userId: created.id,
+      userEmail: created.email,
+      userRole: 'CITIZEN',
+      action: 'CITIZEN_REGISTERED',
+      resourceType: 'AUTH',
+      resourceId: created.id,
+      ipAddress: options?.ipAddress || '127.0.0.1',
+      userAgent: options?.userAgent || 'MARCO-Citizen-App/1.0',
+      newState: { fullName: created.full_name, phone: created.phone, verificationStatus: 'PENDING' },
+      status: 'SUCCESS',
+    });
+
+    return {
+      require2FA: false,
+      user: this.formatSafeUser(created, nowIso),
+      accessToken,
+      refreshToken,
+      sessionId,
+    };
+  }
+
   public async login(
     email: string,
     password: string,
@@ -416,20 +524,8 @@ export class AuthService {
       status: 'SUCCESS',
     });
 
-    const safeUser: Omit<User, 'passwordHash' | 'twoFactorSecret'> = {
-      id: user.id,
-      email: user.email,
-      fullName: user.full_name,
-      phone: user.phone,
-      role: user.role as UserRole,
-      organizationId: user.organization_id,
-      is2FAEnabled: Boolean(user.is_2fa_enabled),
-      failedLoginAttempts: 0,
-      isActive: Boolean(user.is_active),
-      lastLoginAt: nowIso,
-      createdAt: user.created_at,
-      updatedAt: user.updated_at,
-    };
+    const safeUser = this.formatSafeUser(user, nowIso);
+    safeUser.failedLoginAttempts = 0;
 
     return {
       require2FA: false,
@@ -514,20 +610,8 @@ export class AuthService {
       status: 'SUCCESS',
     });
 
-    const safeUser: Omit<User, 'passwordHash' | 'twoFactorSecret'> = {
-      id: user.id,
-      email: user.email,
-      fullName: user.full_name,
-      phone: user.phone,
-      role: user.role as UserRole,
-      organizationId: user.organization_id,
-      is2FAEnabled: Boolean(user.is_2fa_enabled),
-      failedLoginAttempts: 0,
-      isActive: Boolean(user.is_active),
-      lastLoginAt: nowIso,
-      createdAt: user.created_at,
-      updatedAt: user.updated_at,
-    };
+    const safeUser = this.formatSafeUser(user, nowIso);
+    safeUser.failedLoginAttempts = 0;
 
     return {
       user: safeUser,

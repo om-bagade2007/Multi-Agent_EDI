@@ -20,6 +20,8 @@ const SECRET_PATTERNS: { name: string; regex: RegExp }[] = [
 const IGNORE_DIRS = new Set([
   'node_modules',
   '.git',
+  '.dart_tool',
+  '.gradle',
   'dist',
   'build',
   'coverage',

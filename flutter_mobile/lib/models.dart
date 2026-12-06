@@ -31,6 +31,8 @@ class CitizenUser {
     required this.fullName,
     required this.phone,
     required this.role,
+    this.isVerified = false,
+    this.verificationStatus = 'PENDING',
   });
 
   final String id;
@@ -38,14 +40,25 @@ class CitizenUser {
   final String fullName;
   final String phone;
   final String role;
+  final bool isVerified;
+  final String verificationStatus;
 
-  factory CitizenUser.fromJson(JsonMap json) => CitizenUser(
-    id: jsonString(json['id']),
-    email: jsonString(json['email']),
-    fullName: jsonString(json['fullName'], 'Citizen User'),
-    phone: jsonString(json['phone']),
-    role: jsonString(json['role'], 'CITIZEN'),
-  );
+  factory CitizenUser.fromJson(JsonMap json) {
+    final verified = json['isVerified'] == true;
+    final rawStatus = jsonString(json['verificationStatus']).trim().toUpperCase();
+    final status = (rawStatus == 'VERIFIED' || rawStatus == 'REJECTED' || rawStatus == 'PENDING')
+        ? rawStatus
+        : (verified ? 'VERIFIED' : 'PENDING');
+    return CitizenUser(
+      id: jsonString(json['id']),
+      email: jsonString(json['email']),
+      fullName: jsonString(json['fullName'], 'Citizen User'),
+      phone: jsonString(json['phone']),
+      role: jsonString(json['role'], 'CITIZEN'),
+      isVerified: verified || status == 'VERIFIED',
+      verificationStatus: status,
+    );
+  }
 
   JsonMap toJson() => {
     'id': id,
@@ -53,6 +66,8 @@ class CitizenUser {
     'fullName': fullName,
     'phone': phone,
     'role': role,
+    'isVerified': isVerified,
+    'verificationStatus': verificationStatus,
   };
 }
 

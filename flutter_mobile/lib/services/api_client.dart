@@ -10,6 +10,13 @@ import '../models.dart';
 abstract interface class AegisApi {
   Future<CitizenSession?> restoreCitizenSession();
   Future<CitizenSession> loginCitizen(String email, String password);
+  Future<CitizenSession> registerCitizen({
+    required String fullName,
+    required String email,
+    required String phone,
+    required String password,
+  });
+  Future<CitizenSession?> refreshCurrentProfile();
   Future<void> logoutCitizen();
 
   Future<Incident> submitComplaint({
@@ -139,29 +146,22 @@ class ApiClient implements AegisApi {
 
   Future<void> _restoreBaseUrl() async {
     try {
+      // Lock production builds to Render cloud and override any stale saved local URL
+      if (_defaultBaseUrl == defaultRenderBaseUrl) {
+        _baseUrl = defaultRenderBaseUrl;
+        final savedUrl = await _sessionStore.readApiBaseUrl();
+        if (savedUrl != defaultRenderBaseUrl) {
+          await _sessionStore.writeApiBaseUrl(defaultRenderBaseUrl);
+        }
+        return;
+      }
       final savedUrl = await _sessionStore.readApiBaseUrl();
       if (savedUrl != null && savedUrl.trim().isNotEmpty) {
-        final normalized = _normalizeBaseUrl(savedUrl);
-        // If built for Render cloud, clear legacy unreachable local/LAN overrides cleanly if Render was selected default
-        if (_defaultBaseUrl == defaultRenderBaseUrl && _isLocalOrPrivateUrl(normalized)) {
-          _baseUrl = defaultRenderBaseUrl;
-          await _sessionStore.writeApiBaseUrl(defaultRenderBaseUrl);
-        } else {
-          _baseUrl = normalized;
-        }
+        _baseUrl = _normalizeBaseUrl(savedUrl);
       }
     } catch (_) {
       // Keep default baseUrl if persisted URL is unavailable or unreadable.
     }
-  }
-
-  static bool _isLocalOrPrivateUrl(String url) {
-    final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
-    return host == 'localhost' ||
-        host == '127.0.0.1' ||
-        host == '10.0.2.2' ||
-        host.startsWith('192.168.') ||
-        host.startsWith('10.');
   }
 
   @override
@@ -173,6 +173,11 @@ class ApiClient implements AegisApi {
   @override
   Future<void> setApiBaseUrl(String value) async {
     await _configurationLoaded;
+    if (_defaultBaseUrl == defaultRenderBaseUrl) {
+      _baseUrl = defaultRenderBaseUrl;
+      await _sessionStore.writeApiBaseUrl(defaultRenderBaseUrl);
+      return;
+    }
     final normalized = _normalizeBaseUrl(value);
     await _sessionStore.writeApiBaseUrl(normalized);
     _baseUrl = normalized;
@@ -291,9 +296,14 @@ class ApiClient implements AegisApi {
     bool attachOptionalToken = false,
     bool allowRefreshRetry = true,
     bool allowRenderFallback = true,
+    bool allowColdStartRetry = true,
   }) async {
     await _configurationLoaded;
-    final headers = <String, String>{'Content-Type': 'application/json'};
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'User-Agent': 'MARCO-Citizen-Android/1.0',
+    };
     if (authenticated || attachOptionalToken) {
       String? token;
       try {
@@ -325,7 +335,7 @@ class ApiClient implements AegisApi {
       final response = await _client
           .send(request)
           .then(http.Response.fromStream)
-          .timeout(const Duration(seconds: 60));
+          .timeout(const Duration(seconds: 75));
 
       if (response.statusCode == 401 &&
           allowRefreshRetry &&
@@ -386,6 +396,19 @@ class ApiClient implements AegisApi {
           attachOptionalToken: attachOptionalToken,
           allowRefreshRetry: allowRefreshRetry,
           allowRenderFallback: false,
+          allowColdStartRetry: allowColdStartRetry,
+        );
+      }
+      if (allowColdStartRetry) {
+        return _request(
+          path,
+          method: method,
+          body: body,
+          authenticated: authenticated,
+          attachOptionalToken: attachOptionalToken,
+          allowRefreshRetry: allowRefreshRetry,
+          allowRenderFallback: false,
+          allowColdStartRetry: false,
         );
       }
       throw ApiException(
@@ -403,6 +426,20 @@ class ApiClient implements AegisApi {
           attachOptionalToken: attachOptionalToken,
           allowRefreshRetry: allowRefreshRetry,
           allowRenderFallback: false,
+          allowColdStartRetry: allowColdStartRetry,
+        );
+      }
+      if (allowColdStartRetry && method == 'GET') {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        return _request(
+          path,
+          method: method,
+          body: body,
+          authenticated: authenticated,
+          attachOptionalToken: attachOptionalToken,
+          allowRefreshRetry: allowRefreshRetry,
+          allowRenderFallback: false,
+          allowColdStartRetry: false,
         );
       }
       throw ApiException(
@@ -420,6 +457,7 @@ class ApiClient implements AegisApi {
           attachOptionalToken: attachOptionalToken,
           allowRefreshRetry: allowRefreshRetry,
           allowRenderFallback: false,
+          allowColdStartRetry: false,
         );
       }
       throw ApiException(
@@ -507,6 +545,82 @@ class ApiClient implements AegisApi {
     await _sessionStore.writeToken(accessToken);
     await _sessionStore.writeSessionJson(jsonEncode(session.toJson()));
     return session;
+  }
+
+  @override
+  Future<CitizenSession> registerCitizen({
+    required String fullName,
+    required String email,
+    required String phone,
+    required String password,
+  }) async {
+    final trimmedName = fullName.trim();
+    final trimmedEmail = email.trim();
+    final trimmedPhone = phone.trim();
+    if (trimmedName.length < 2) {
+      throw const ApiException('Enter your full name (at least 2 characters).');
+    }
+    if (!trimmedEmail.contains('@')) {
+      throw const ApiException('Enter a valid email address.');
+    }
+    if (trimmedPhone.length < 7) {
+      throw const ApiException('Enter a valid phone number.');
+    }
+    if (password.length < 8) {
+      throw const ApiException('Password must be at least 8 characters long.');
+    }
+
+    final data = await _request(
+      '/api/auth/register',
+      method: 'POST',
+      body: {
+        'fullName': trimmedName,
+        'email': trimmedEmail,
+        'phone': trimmedPhone,
+        'password': password,
+        'deviceName': 'MARCO Citizen Flutter App',
+      },
+    );
+
+    final user = CitizenUser.fromJson(asJsonMap(data['user']));
+    final accessToken = jsonString(data['accessToken']);
+    final refreshToken = jsonString(data['refreshToken']);
+
+    if (user.id.isEmpty || accessToken.isEmpty) {
+      throw const ApiException(
+        'The server returned an incomplete registration response.',
+      );
+    }
+
+    final session = CitizenSession(
+      user: user,
+      accessToken: accessToken,
+      refreshToken: refreshToken,
+    );
+    await _sessionStore.writeToken(accessToken);
+    await _sessionStore.writeSessionJson(jsonEncode(session.toJson()));
+    return session;
+  }
+
+  @override
+  Future<CitizenSession?> refreshCurrentProfile() async {
+    final rawJson = await _sessionStore.readSessionJson();
+    if (rawJson == null || rawJson.isEmpty) return null;
+
+    final data = await _request('/api/auth/me', authenticated: true);
+    final freshUserMap = asJsonMap(data['user']);
+    if (freshUserMap.isEmpty) return null;
+
+    final freshUser = CitizenUser.fromJson(freshUserMap);
+    final parsed = asJsonMap(jsonDecode(rawJson));
+    final token = (await _sessionStore.readToken()) ?? '';
+    final updatedSession = CitizenSession(
+      user: freshUser,
+      accessToken: token,
+      refreshToken: jsonString(parsed['refreshToken']),
+    );
+    await _sessionStore.writeSessionJson(jsonEncode(updatedSession.toJson()));
+    return updatedSession;
   }
 
   @override

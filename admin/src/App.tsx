@@ -219,6 +219,8 @@ export default function App() {
     socket.on('ALLOCATION_UPDATED', refreshAfterEvent);
     socket.on('AGENT_STATUS_CHANGED', refreshAfterEvent);
     socket.on('EMERGENCY_BROADCAST', refreshAfterEvent);
+    socket.on('USER_UPDATED', refreshAfterEvent);
+    socket.on('USER_DELETED', refreshAfterEvent);
 
     return () => {
       if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
@@ -435,6 +437,37 @@ export default function App() {
     }
   };
 
+  const handleUpdateUser = async (id: string, data: any) => {
+    try {
+      await api.updateUser(id, data);
+      await fetchCoreData();
+    } catch (err: any) {
+      alert(`Error updating user: ${err.message}`);
+    }
+  };
+
+  const handleVerifyUser = async (
+    id: string,
+    status: 'VERIFIED' | 'REJECTED' | 'PENDING',
+    notes?: string,
+  ) => {
+    try {
+      await api.verifyUser(id, status, notes);
+      await fetchCoreData();
+    } catch (err: any) {
+      alert(`Error updating user verification: ${err.message}`);
+    }
+  };
+
+  const handleDeleteUser = async (id: string) => {
+    try {
+      await api.deleteUser(id, true);
+      await fetchCoreData();
+    } catch (err: any) {
+      alert(`Error deleting user: ${err.message}`);
+    }
+  };
+
   // Broadcast action
   const handleSendBroadcast = async (data: any) => {
     try {
@@ -570,10 +603,12 @@ export default function App() {
               <UserManagementTab
                 users={users}
                 onCreateUser={handleCreateUser}
-                onUpdateUser={() => {}}
+                onUpdateUser={handleUpdateUser}
+                onVerifyUser={handleVerifyUser}
                 onResetPassword={handleResetPassword}
                 onForceLogout={handleForceLogout}
                 onToggleActive={handleToggleActive}
+                onDeleteUser={handleDeleteUser}
               />
             )}
 

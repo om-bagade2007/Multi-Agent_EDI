@@ -39,8 +39,8 @@ export async function seedDatabase() {
     console.log(`[SEED] Seeding ${seedData.users.length} users...`);
     for (const user of seedData.users) {
       await tx.run(
-        `INSERT INTO users (id, email, password_hash, full_name, phone, role, organization_id, is_2fa_enabled, is_active)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO users (id, email, password_hash, full_name, phone, role, organization_id, is_2fa_enabled, is_active, is_verified, verification_status, verified_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET
            email = EXCLUDED.email,
            password_hash = EXCLUDED.password_hash,
@@ -53,6 +53,9 @@ export async function seedDatabase() {
            failed_login_attempts = 0,
            lockout_until = NULL,
            is_active = EXCLUDED.is_active,
+           is_verified = EXCLUDED.is_verified,
+           verification_status = EXCLUDED.verification_status,
+           verified_by = EXCLUDED.verified_by,
            updated_at = CURRENT_TIMESTAMP`,
         [
           user.id,
@@ -64,6 +67,9 @@ export async function seedDatabase() {
           user.organizationId,
           db.bool(Boolean(user.is2FAEnabled)),
           db.bool(true),
+          db.bool(true),
+          'VERIFIED',
+          'system-seed',
         ]
       );
     }

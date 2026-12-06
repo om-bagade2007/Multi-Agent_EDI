@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Users,
   UserPlus,
@@ -8,36 +8,93 @@ import {
   ShieldAlert,
   CheckCircle,
   XCircle,
+  UserCheck,
+  UserX,
+  Edit3,
+  Trash2,
+  Search,
+  Clock,
+  Phone,
 } from 'lucide-react';
 
 interface UserManagementTabProps {
   users: any[];
   onCreateUser: (data: any) => void;
   onUpdateUser: (id: string, data: any) => void;
+  onVerifyUser: (id: string, status: 'VERIFIED' | 'REJECTED' | 'PENDING', notes?: string) => void;
   onResetPassword: (id: string, newPass: string) => void;
   onForceLogout: (id: string) => void;
   onToggleActive: (id: string, isActive: boolean) => void;
+  onDeleteUser: (id: string) => void;
 }
+
+type UserFilter = 'ALL' | 'PENDING' | 'VERIFIED_CITIZENS' | 'STAFF' | 'DISABLED';
 
 export function UserManagementTab({
   users,
   onCreateUser,
+  onUpdateUser,
+  onVerifyUser,
   onResetPassword,
   onForceLogout,
   onToggleActive,
+  onDeleteUser,
 }: UserManagementTabProps) {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showResetModal, setShowResetModal] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeFilter, setActiveFilter] = useState<UserFilter>('ALL');
 
   // Create form state
   const [formEmail, setFormEmail] = useState('');
   const [formPassword, setFormPassword] = useState('');
   const [formFullName, setFormFullName] = useState('');
   const [formPhone, setFormPhone] = useState('+91-9876543210');
-  const [formRole, setFormRole] = useState('RESPONDER');
+  const [formRole, setFormRole] = useState('CITIZEN');
   const [formOrgId, setFormOrgId] = useState('');
+
+  // Edit form state
+  const [editFullName, setEditFullName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editRole, setEditRole] = useState('CITIZEN');
+  const [editOrgId, setEditOrgId] = useState('');
+  const [editIsActive, setEditIsActive] = useState(true);
+
+  const pendingCount = useMemo(
+    () =>
+      users.filter(
+        (u) => (u.verificationStatus || (u.isVerified ? 'VERIFIED' : 'PENDING')) === 'PENDING',
+      ).length,
+    [users],
+  );
+
+  const filteredUsers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return users.filter((u) => {
+      const verificationStatus =
+        u.verificationStatus || (u.isVerified ? 'VERIFIED' : 'PENDING');
+      if (activeFilter === 'PENDING' && verificationStatus !== 'PENDING') return false;
+      if (
+        activeFilter === 'VERIFIED_CITIZENS' &&
+        !(u.role === 'CITIZEN' && verificationStatus === 'VERIFIED')
+      ) {
+        return false;
+      }
+      if (activeFilter === 'STAFF' && u.role === 'CITIZEN') return false;
+      if (activeFilter === 'DISABLED' && u.isActive) return false;
+
+      if (!q) return true;
+      return (
+        String(u.fullName || '').toLowerCase().includes(q) ||
+        String(u.email || '').toLowerCase().includes(q) ||
+        String(u.phone || '').toLowerCase().includes(q) ||
+        String(u.role || '').toLowerCase().includes(q)
+      );
+    });
+  }, [users, searchQuery, activeFilter]);
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,6 +110,30 @@ export function UserManagementTab({
     setFormEmail('');
     setFormPassword('');
     setFormFullName('');
+  };
+
+  const openEditModal = (u: any) => {
+    setSelectedUserId(u.id);
+    setEditFullName(u.fullName || '');
+    setEditPhone(u.phone || '');
+    setEditRole(u.role || 'CITIZEN');
+    setEditOrgId(u.organizationId || '');
+    setEditIsActive(Boolean(u.isActive));
+    setShowEditModal(true);
+  };
+
+  const handleEditSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedUserId) return;
+    onUpdateUser(selectedUserId, {
+      fullName: editFullName.trim(),
+      phone: editPhone.trim(),
+      role: editRole,
+      organizationId: editOrgId.trim() || undefined,
+      isActive: editIsActive,
+    });
+    setShowEditModal(false);
+    setSelectedUserId('');
   };
 
   const handleResetSubmit = (e: React.FormEvent) => {
@@ -78,125 +159,272 @@ export function UserManagementTab({
         return 'bg-red-500/20 text-red-400 border border-red-500/40';
       case 'RESPONDER':
         return 'bg-indigo-500/20 text-indigo-400 border border-indigo-500/40';
+      case 'CITIZEN':
+        return 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40';
       default:
         return 'bg-slate-800 text-slate-300';
     }
   };
 
+  const renderVerificationBadge = (u: any) => {
+    const status = u.verificationStatus || (u.isVerified ? 'VERIFIED' : 'PENDING');
+    if (status === 'VERIFIED') {
+      return (
+        <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+          <UserCheck className="w-3 h-3" />
+          <span>Verified</span>
+        </span>
+      );
+    }
+    if (status === 'REJECTED') {
+      return (
+        <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-500/15 text-red-400 border border-red-500/30">
+          <UserX className="w-3 h-3" />
+          <span>Rejected</span>
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+        <Clock className="w-3 h-3" />
+        <span>Pending Review</span>
+      </span>
+    );
+  };
+
   return (
     <div className="space-y-6">
       {/* Header and Add Action */}
-      <div className="bg-[#111827] border border-slate-800 rounded-2xl p-5 flex items-center justify-between">
-        <div>
-          <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center space-x-2">
-            <Users className="w-4 h-4 text-indigo-400" />
-            <span>Role-Based Access Control (RBAC) User Directory ({users.length})</span>
-          </h3>
-          <p className="text-xs text-slate-400">
-            Manage dispatch operators, hospital liaisons, emergency responders, and system administrators.
-          </p>
+      <div className="bg-[#111827] border border-slate-800 rounded-2xl p-5 flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center space-x-2">
+              <Users className="w-4 h-4 text-indigo-400" />
+              <span>User &amp; Citizen Verification Directory ({users.length})</span>
+              {pendingCount > 0 && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                  {pendingCount} Pending Verification
+                </span>
+              )}
+            </h3>
+            <p className="text-xs text-slate-400">
+              Verify newly registered mobile citizens, edit profiles &amp; roles, suspend/activate accounts, reset passwords, or remove users.
+            </p>
+          </div>
+
+          <button
+            onClick={() => setShowCreateModal(true)}
+            className="flex items-center space-x-2 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md shadow-indigo-600/20 transition-all"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>Provision New Account</span>
+          </button>
         </div>
 
-        <button
-          onClick={() => setShowCreateModal(true)}
-          className="flex items-center space-x-2 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md shadow-indigo-600/20 transition-all"
-        >
-          <UserPlus className="w-4 h-4" />
-          <span>Provision New Account</span>
-        </button>
+        {/* Filters + Search */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800/80">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ['ALL', `All (${users.length})`],
+                ['PENDING', `Pending Review (${pendingCount})`],
+                ['VERIFIED_CITIZENS', 'Verified Citizens'],
+                ['STAFF', 'Responders & Staff'],
+                ['DISABLED', 'Disabled'],
+              ] as [UserFilter, string][]
+            ).map(([filterKey, label]) => (
+              <button
+                key={filterKey}
+                type="button"
+                onClick={() => setActiveFilter(filterKey)}
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold transition-colors ${
+                  activeFilter === filterKey
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative min-w-[240px]">
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search name, email, phone..."
+              className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+            />
+          </div>
+        </div>
       </div>
 
       {/* Users Table */}
-      <div className="bg-[#111827] border border-slate-800 rounded-2xl overflow-hidden">
+      <div className="bg-[#111827] border border-slate-800 rounded-2xl overflow-x-auto">
         <table className="w-full text-left text-xs">
           <thead className="bg-[#0b101d] text-slate-400 uppercase font-semibold border-b border-slate-800">
             <tr>
               <th className="py-3 px-4">Full Name &amp; Contact</th>
               <th className="py-3 px-4">System Role</th>
-              <th className="py-3 px-4">Organization</th>
-              <th className="py-3 px-4">2FA Status</th>
+              <th className="py-3 px-4">Verification</th>
+              <th className="py-3 px-4">2FA / Security</th>
               <th className="py-3 px-4">Account Status</th>
               <th className="py-3 px-4">Last Active</th>
               <th className="py-3 px-4 text-right">Administrative Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800/80">
-            {users.map((u) => (
-              <tr key={u.id} className="hover:bg-slate-800/40 transition-colors">
-                <td className="py-3.5 px-4">
-                  <p className="font-bold text-white">{u.fullName}</p>
-                  <p className="text-[11px] text-slate-400">{u.email}</p>
-                </td>
-                <td className="py-3.5 px-4">
-                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${getRoleBadge(u.role)}`}>
-                    {u.role.replace(/_/g, ' ')}
-                  </span>
-                </td>
-                <td className="py-3.5 px-4 text-slate-400 font-mono text-[11px]">
-                  {u.organizationId || 'Municipal Headquarters'}
-                </td>
-                <td className="py-3.5 px-4">
-                  {u.is2FAEnabled ? (
-                    <span className="flex items-center space-x-1 text-emerald-400 font-semibold text-[11px]">
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      <span>Enforced</span>
-                    </span>
-                  ) : (
-                    <span className="flex items-center space-x-1 text-slate-500 text-[11px]">
-                      <ShieldAlert className="w-3.5 h-3.5" />
-                      <span>Standard</span>
-                    </span>
-                  )}
-                </td>
-                <td className="py-3.5 px-4">
-                  {u.isActive ? (
-                    <span className="inline-flex items-center space-x-1 text-emerald-400 font-bold text-[11px]">
-                      <CheckCircle className="w-3.5 h-3.5" />
-                      <span>Active</span>
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center space-x-1 text-red-400 font-bold text-[11px]">
-                      <XCircle className="w-3.5 h-3.5" />
-                      <span>Disabled</span>
-                    </span>
-                  )}
-                </td>
-                <td className="py-3.5 px-4 text-slate-400 font-mono text-[11px]">
-                  {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleTimeString() : 'Never logged in'}
-                </td>
-                <td className="py-3.5 px-4 text-right space-x-2">
-                  <button
-                    onClick={() => {
-                      setSelectedUserId(u.id);
-                      setShowResetModal(true);
-                    }}
-                    className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors"
-                    title="Reset Password"
-                  >
-                    <KeyRound className="w-3.5 h-3.5" />
-                  </button>
-
-                  <button
-                    onClick={() => onForceLogout(u.id)}
-                    className="p-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 transition-colors"
-                    title="Force Terminate Session"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                  </button>
-
-                  <button
-                    onClick={() => onToggleActive(u.id, !u.isActive)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
-                      u.isActive
-                        ? 'bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20'
-                        : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20'
-                    }`}
-                  >
-                    {u.isActive ? 'Disable' : 'Enable'}
-                  </button>
+            {filteredUsers.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="py-10 text-center text-slate-500 text-xs">
+                  No matching user accounts found.
                 </td>
               </tr>
-            ))}
+            ) : (
+              filteredUsers.map((u) => {
+                const verificationStatus =
+                  u.verificationStatus || (u.isVerified ? 'VERIFIED' : 'PENDING');
+                return (
+                  <tr key={u.id} className="hover:bg-slate-800/40 transition-colors">
+                    <td className="py-3.5 px-4">
+                      <p className="font-bold text-white">{u.fullName}</p>
+                      <p className="text-[11px] text-slate-400">{u.email}</p>
+                      {u.phone && (
+                        <p className="text-[10px] text-slate-500 flex items-center space-x-1 mt-0.5">
+                          <Phone className="w-2.5 h-2.5" />
+                          <span>{u.phone}</span>
+                        </p>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-4">
+                      <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${getRoleBadge(u.role)}`}>
+                        {u.role.replace(/_/g, ' ')}
+                      </span>
+                      {u.organizationId && (
+                        <p className="text-[10px] text-slate-500 font-mono mt-1">{u.organizationId}</p>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-4">
+                      {renderVerificationBadge(u)}
+                      {u.verifiedBy && verificationStatus === 'VERIFIED' && (
+                        <p className="text-[10px] text-slate-500 mt-1">by {u.verifiedBy}</p>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-4">
+                      {u.is2FAEnabled ? (
+                        <span className="flex items-center space-x-1 text-emerald-400 font-semibold text-[11px]">
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>Enforced</span>
+                        </span>
+                      ) : (
+                        <span className="flex items-center space-x-1 text-slate-500 text-[11px]">
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          <span>Standard</span>
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-4">
+                      {u.isActive ? (
+                        <span className="inline-flex items-center space-x-1 text-emerald-400 font-bold text-[11px]">
+                          <CheckCircle className="w-3.5 h-3.5" />
+                          <span>Active</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center space-x-1 text-red-400 font-bold text-[11px]">
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>Disabled</span>
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-4 text-slate-400 font-mono text-[11px]">
+                      {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : 'Never logged in'}
+                    </td>
+                    <td className="py-3.5 px-4 text-right">
+                      <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                        {verificationStatus !== 'VERIFIED' && (
+                          <button
+                            onClick={() => onVerifyUser(u.id, 'VERIFIED')}
+                            className="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30 text-[11px] font-semibold transition-colors"
+                            title="Verify User Account"
+                          >
+                            <UserCheck className="w-3.5 h-3.5" />
+                            <span>Verify</span>
+                          </button>
+                        )}
+
+                        {verificationStatus !== 'REJECTED' && u.role !== 'ADMIN' && (
+                          <button
+                            onClick={() => onVerifyUser(u.id, 'REJECTED')}
+                            className="p-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/20 transition-colors"
+                            title="Mark Verification Rejected"
+                          >
+                            <UserX className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+
+                        <button
+                          onClick={() => openEditModal(u)}
+                          className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors"
+                          title="Edit User Profile"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+
+                        <button
+                          onClick={() => {
+                            setSelectedUserId(u.id);
+                            setShowResetModal(true);
+                          }}
+                          className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors"
+                          title="Reset Password"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                        </button>
+
+                        <button
+                          onClick={() => onForceLogout(u.id)}
+                          className="p-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 transition-colors"
+                          title="Force Terminate Session"
+                        >
+                          <LogOut className="w-3.5 h-3.5" />
+                        </button>
+
+                        <button
+                          onClick={() => onToggleActive(u.id, !u.isActive)}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-all ${
+                            u.isActive
+                              ? 'bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20'
+                              : 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20'
+                          }`}
+                        >
+                          {u.isActive ? 'Disable' : 'Enable'}
+                        </button>
+
+                        {u.role !== 'ADMIN' && (
+                          <button
+                            onClick={() => {
+                              if (
+                                confirm(
+                                  `Permanently remove user "${u.fullName}" (${u.email}) from the database?`,
+                                )
+                              ) {
+                                onDeleteUser(u.id);
+                              }
+                            }}
+                            className="p-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 transition-colors"
+                            title="Delete User Account"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
           </tbody>
         </table>
       </div>
@@ -219,19 +447,19 @@ export function UserManagementTab({
                   value={formFullName}
                   onChange={(e) => setFormFullName(e.target.value)}
                   className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                  placeholder="Officer Jane Doe"
+                  placeholder="Priya Sharma"
                 />
               </div>
 
               <div>
-                <label className="block text-slate-400 mb-1 font-medium">Work Email</label>
+                <label className="block text-slate-400 mb-1 font-medium">Email</label>
                 <input
                   type="email"
                   required
                   value={formEmail}
                   onChange={(e) => setFormEmail(e.target.value)}
                   className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                  placeholder="jdoe@aegis.gov"
+                  placeholder="user@example.com"
                 />
               </div>
 
@@ -240,10 +468,11 @@ export function UserManagementTab({
                 <input
                   type="password"
                   required
+                  minLength={8}
                   value={formPassword}
                   onChange={(e) => setFormPassword(e.target.value)}
                   className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono"
-                  placeholder="••••••••••••"
+                  placeholder="Minimum 8 characters"
                 />
               </div>
 
@@ -255,12 +484,13 @@ export function UserManagementTab({
                     onChange={(e) => setFormRole(e.target.value)}
                     className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
                   >
-                    <option value="ADMIN">ADMIN</option>
+                    <option value="CITIZEN">CITIZEN</option>
+                    <option value="RESPONDER">RESPONDER</option>
                     <option value="HOSPITAL_STAFF">HOSPITAL_STAFF</option>
                     <option value="POLICE_OPERATOR">POLICE_OPERATOR</option>
                     <option value="FIRE_OPERATOR">FIRE_OPERATOR</option>
                     <option value="DISASTER_COORDINATOR">DISASTER_COORDINATOR</option>
-                    <option value="RESPONDER">RESPONDER</option>
+                    <option value="ADMIN">ADMIN</option>
                   </select>
                 </div>
 
@@ -299,6 +529,95 @@ export function UserManagementTab({
                   className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
                 >
                   Provision Account
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit User Modal */}
+      {showEditModal && (
+        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+          <div className="bg-[#111827] border border-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4">
+            <h4 className="text-sm font-bold text-white uppercase tracking-wider flex items-center space-x-2">
+              <Edit3 className="w-4 h-4 text-indigo-400" />
+              <span>Edit User Profile</span>
+            </h4>
+
+            <form onSubmit={handleEditSubmit} className="space-y-3 text-xs">
+              <div>
+                <label className="block text-slate-400 mb-1 font-medium">Full Name</label>
+                <input
+                  type="text"
+                  required
+                  value={editFullName}
+                  onChange={(e) => setEditFullName(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-400 mb-1 font-medium">Role</label>
+                  <select
+                    value={editRole}
+                    onChange={(e) => setEditRole(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
+                  >
+                    <option value="CITIZEN">CITIZEN</option>
+                    <option value="RESPONDER">RESPONDER</option>
+                    <option value="HOSPITAL_STAFF">HOSPITAL_STAFF</option>
+                    <option value="POLICE_OPERATOR">POLICE_OPERATOR</option>
+                    <option value="FIRE_OPERATOR">FIRE_OPERATOR</option>
+                    <option value="DISASTER_COORDINATOR">DISASTER_COORDINATOR</option>
+                    <option value="ADMIN">ADMIN</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-slate-400 mb-1 font-medium">Phone</label>
+                  <input
+                    type="text"
+                    value={editPhone}
+                    onChange={(e) => setEditPhone(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-400 mb-1 font-medium">Organization ID (Optional)</label>
+                <input
+                  type="text"
+                  value={editOrgId}
+                  onChange={(e) => setEditOrgId(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono"
+                />
+              </div>
+
+              <label className="flex items-center space-x-2 text-slate-300 pt-1">
+                <input
+                  type="checkbox"
+                  checked={editIsActive}
+                  onChange={(e) => setEditIsActive(e.target.checked)}
+                />
+                <span>Account active (can sign in)</span>
+              </label>
+
+              <div className="flex justify-end space-x-3 pt-3 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowEditModal(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
+                >
+                  Save Changes
                 </button>
               </div>
             </form>

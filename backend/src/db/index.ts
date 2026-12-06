@@ -376,7 +376,35 @@ class DatabaseManager implements DbExecutor {
     }
     const schemaSql = fs.readFileSync(schemaPath, 'utf8');
     await this.execute(schemaSql);
+    await this.ensureUserVerificationColumns();
     console.log(`[DB] ${this.provider.toUpperCase()} schema initialized successfully.`);
+  }
+
+  private async ensureUserVerificationColumns(): Promise<void> {
+    if (this.isPostgres()) {
+      await this.execute(`
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS is_verified BOOLEAN DEFAULT TRUE;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_status VARCHAR(20) DEFAULT 'VERIFIED';
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS verified_by VARCHAR(255);
+      `);
+      return;
+    }
+
+    const cols = await this.query<{ name: string }>('PRAGMA table_info(users)');
+    const names = new Set(cols.map((c) => c.name));
+    if (!names.has('is_verified')) {
+      await this.execute('ALTER TABLE users ADD COLUMN is_verified INTEGER DEFAULT 1;');
+    }
+    if (!names.has('verification_status')) {
+      await this.execute("ALTER TABLE users ADD COLUMN verification_status TEXT DEFAULT 'VERIFIED';");
+    }
+    if (!names.has('verified_at')) {
+      await this.execute('ALTER TABLE users ADD COLUMN verified_at TEXT;');
+    }
+    if (!names.has('verified_by')) {
+      await this.execute('ALTER TABLE users ADD COLUMN verified_by TEXT;');
+    }
   }
 
   public async healthCheck(): Promise<boolean> {

@@ -893,6 +893,13 @@ export class AdminService {
       failedLoginAttempts: r.failed_login_attempts,
       lockoutUntil: r.lockout_until,
       isActive: Boolean(r.is_active),
+      isVerified: Boolean(r.is_verified),
+      verificationStatus: (r.verification_status || (r.is_verified ? 'VERIFIED' : 'PENDING')) as
+        | 'PENDING'
+        | 'VERIFIED'
+        | 'REJECTED',
+      verifiedAt: r.verified_at || undefined,
+      verifiedBy: r.verified_by || undefined,
       lastLoginAt: r.last_login_at,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
@@ -922,8 +929,9 @@ export class AdminService {
     await db.run(
       `INSERT INTO users (
         id, email, password_hash, full_name, phone, role, organization_id,
-        is_2fa_enabled, failed_login_attempts, is_active, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        is_2fa_enabled, failed_login_attempts, is_active, is_verified, verification_status,
+        verified_at, verified_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         data.email.toLowerCase().trim(),
@@ -935,6 +943,10 @@ export class AdminService {
         db.bool(data.role === 'ADMIN'),
         0,
         db.bool(true),
+        db.bool(true),
+        'VERIFIED',
+        now,
+        operator,
         now,
         now,
       ]
@@ -960,6 +972,8 @@ export class AdminService {
       role?: UserRole;
       organizationId?: string;
       isActive?: boolean;
+      isVerified?: boolean;
+      verificationStatus?: 'PENDING' | 'VERIFIED' | 'REJECTED';
     },
     operator = 'admin@aegis.gov'
   ): Promise<Omit<User, 'passwordHash' | 'twoFactorSecret'> | null> {
@@ -971,7 +985,16 @@ export class AdminService {
       phone: user.phone,
       role: user.role,
       isActive: Boolean(user.is_active),
+      isVerified: Boolean(user.is_verified),
+      verificationStatus: user.verification_status,
     };
+
+    const nextVerified =
+      data.isVerified !== undefined
+        ? data.isVerified
+        : data.verificationStatus !== undefined
+        ? data.verificationStatus === 'VERIFIED'
+        : undefined;
 
     await db.run(
       `UPDATE users SET
@@ -980,6 +1003,8 @@ export class AdminService {
         role = COALESCE(?, role),
         organization_id = COALESCE(?, organization_id),
         is_active = COALESCE(?, is_active),
+        is_verified = COALESCE(?, is_verified),
+        verification_status = COALESCE(?, verification_status),
         updated_at = CURRENT_TIMESTAMP
       WHERE id = ?`,
       [
@@ -988,6 +1013,8 @@ export class AdminService {
         data.role ?? null,
         data.organizationId ?? null,
         db.optBool(data.isActive),
+        db.optBool(nextVerified),
+        data.verificationStatus ?? null,
         id,
       ]
     );
@@ -1002,7 +1029,79 @@ export class AdminService {
     });
 
     const users = await this.getAllUsers();
-    return users.find((u) => u.id === id) || null;
+    const updated = users.find((u) => u.id === id) || null;
+    if (updated) {
+      socketService.broadcast('USER_UPDATED', updated);
+    }
+    return updated;
+  }
+
+  public async verifyUser(
+    id: string,
+    status: 'VERIFIED' | 'REJECTED' | 'PENDING',
+    operator = 'admin@aegis.gov',
+    notes?: string
+  ): Promise<Omit<User, 'passwordHash' | 'twoFactorSecret'> | null> {
+    const user = await db.queryOne('SELECT * FROM users WHERE id = ?', [id]);
+    if (!user) return null;
+
+    const now = new Date().toISOString();
+    const isVerified = status === 'VERIFIED';
+
+    await db.run(
+      `UPDATE users SET
+        is_verified = ?,
+        verification_status = ?,
+        verified_at = ?,
+        verified_by = ?,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?`,
+      [db.bool(isVerified), status, isVerified ? now : null, operator, id]
+    );
+
+    await this.logAudit({
+      userEmail: operator,
+      action: `USER_VERIFICATION_${status}`,
+      resourceType: 'USER',
+      resourceId: id,
+      previousState: {
+        isVerified: Boolean(user.is_verified),
+        verificationStatus: user.verification_status,
+      },
+      newState: { isVerified, verificationStatus: status, notes },
+    });
+
+    const users = await this.getAllUsers();
+    const updated = users.find((u) => u.id === id) || null;
+    if (updated) {
+      socketService.broadcast('USER_UPDATED', updated);
+    }
+    return updated;
+  }
+
+  public async deleteUser(id: string, operator = 'admin@aegis.gov'): Promise<boolean> {
+    const user = await db.queryOne('SELECT id, email, role FROM users WHERE id = ?', [id]);
+    if (!user) return false;
+
+    await db.transaction(async (tx) => {
+      await tx.run('UPDATE bed_inventory SET updated_by_user_id = NULL WHERE updated_by_user_id = ?', [id]);
+      await tx.run('UPDATE incidents SET reporter_user_id = NULL WHERE reporter_user_id = ?', [id]);
+      await tx.run('UPDATE audit_logs SET user_id = NULL WHERE user_id = ?', [id]);
+      await tx.run('DELETE FROM refresh_tokens WHERE user_id = ?', [id]);
+      await tx.run('DELETE FROM password_reset_tokens WHERE user_id = ?', [id]);
+      await tx.run('DELETE FROM users WHERE id = ?', [id]);
+    });
+
+    await this.logAudit({
+      userEmail: operator,
+      action: 'USER_DELETED',
+      resourceType: 'USER',
+      resourceId: id,
+      previousState: { email: user.email, role: user.role },
+    });
+
+    socketService.broadcast('USER_DELETED', { userId: id });
+    return true;
   }
 
   public async resetUserPassword(id: string, newPassword: string, operator = 'admin@aegis.gov'): Promise<boolean> {

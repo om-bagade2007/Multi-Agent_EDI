@@ -281,7 +281,23 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...data, operator: 'admin@aegis.gov' }),
     });
-    if (!res.ok) throw new Error('Failed to update user');
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to update user');
+    }
+    return res.json();
+  },
+
+  async verifyUser(id: string, status: 'VERIFIED' | 'REJECTED' | 'PENDING', notes?: string) {
+    const res = await apiFetch(`${API_BASE}/admin/users/${id}/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status, notes, operator: 'admin@aegis.gov' }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to verify user');
+    }
     return res.json();
   },
 
@@ -305,11 +321,17 @@ export const api = {
     return res.json();
   },
 
-  async deleteUser(id: string) {
-    const res = await apiFetch(`${API_BASE}/admin/users/${id}?operator=admin@aegis.gov`, {
-      method: 'DELETE',
-    });
-    if (!res.ok) throw new Error('Failed to deactivate user');
+  async deleteUser(id: string, permanent = true) {
+    const res = await apiFetch(
+      `${API_BASE}/admin/users/${id}?operator=admin@aegis.gov${permanent ? '&permanent=true' : ''}`,
+      {
+        method: 'DELETE',
+      },
+    );
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to delete user');
+    }
     return res.json();
   },
 

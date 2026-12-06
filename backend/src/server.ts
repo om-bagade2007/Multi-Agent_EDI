@@ -36,6 +36,8 @@ import {
   IncidentSubmissionSchema,
   BedUpdateSchema,
   LoginSchema,
+  RegisterCitizenSchema,
+  VerifyUserSchema,
   TwoFactorLoginSchema,
   PasswordResetRequestSchema,
   PasswordResetExecuteSchema,
@@ -544,6 +546,36 @@ export function createApp() {
     }
   });
 
+  // 1B. Citizen Self-Registration (for MARCO Citizen Mobile App)
+  app.post('/api/auth/register', loginRateLimiter.getMiddleware(), validateBody(RegisterCitizenSchema), async (req: Request, res: Response) => {
+    try {
+      const { fullName, email, phone, password, deviceId, deviceName } = req.body;
+      const clientIp =
+        (req.headers['x-forwarded-for'] as string)?.split(',')[0].trim() ||
+        req.socket.remoteAddress ||
+        req.ip ||
+        '127.0.0.1';
+      const userAgent = req.headers['user-agent'] || 'MARCO-Citizen-App/1.0';
+
+      const result = await authService.registerCitizen(
+        { fullName, email, phone, password },
+        {
+          deviceId,
+          deviceName: deviceName || 'MARCO Citizen Flutter App',
+          ipAddress: clientIp,
+          userAgent,
+        }
+      );
+
+      setAuthCookies(res, result.accessToken, result.refreshToken);
+      socketService.broadcast('USER_UPDATED', result.user);
+      return res.status(201).json(result);
+    } catch (err: any) {
+      const status = err.message?.includes('already exists') ? 409 : 400;
+      return res.status(status).json({ error: err.message });
+    }
+  });
+
   // 2. Complete 2FA Verification (Mandatory for Admin, optional for staff)
   app.post('/api/auth/login/2fa', validateBody(TwoFactorLoginSchema), async (req: Request, res: Response) => {
     try {
@@ -669,18 +701,7 @@ export function createApp() {
       const permissions = db.parseJson(rolePermissions?.permissions, {});
 
       return res.json({
-        user: {
-          id: user.id,
-          email: user.email,
-          fullName: user.full_name,
-          phone: user.phone,
-          role: user.role,
-          organizationId: user.organization_id,
-          is2FAEnabled: Boolean(user.is_2fa_enabled),
-          isActive: Boolean(user.is_active),
-          lastLoginAt: user.last_login_at,
-          createdAt: user.created_at,
-        },
+        user: authService.formatSafeUser(user),
         permissions,
         sessionId: req.user!.sessionId,
       });
@@ -1530,6 +1551,22 @@ export function createApp() {
     }
   });
 
+  app.post('/api/admin/users/:id/verify', validateBody(VerifyUserSchema), async (req: Request, res: Response) => {
+    try {
+      const { status, notes, operator } = req.body;
+      const updated = await adminService.verifyUser(
+        req.params.id,
+        status,
+        operator || req.user?.email || 'admin@aegis.gov',
+        notes
+      );
+      if (!updated) return res.status(404).json({ error: 'User not found' });
+      return res.json(updated);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
   app.post('/api/admin/users/:id/reset-password', requireReauthentication, async (req: Request, res: Response) => {
     try {
       const { newPassword, operator } = req.body;
@@ -1554,7 +1591,13 @@ export function createApp() {
 
   app.delete('/api/admin/users/:id', requireReauthentication, async (req: Request, res: Response) => {
     try {
-      const ok = await adminService.toggleUserActive(req.params.id, false, (req.query.operator as string) || undefined);
+      const operator = (req.query.operator as string) || req.user?.email || undefined;
+      if (req.query.permanent === 'true') {
+        const deleted = await adminService.deleteUser(req.params.id, operator);
+        if (!deleted) return res.status(404).json({ error: 'User not found' });
+        return res.json({ message: 'User account permanently deleted' });
+      }
+      const ok = await adminService.toggleUserActive(req.params.id, false, operator);
       if (!ok) return res.status(404).json({ error: 'User not found' });
       return res.json({ message: 'User account deactivated' });
     } catch (err: any) {

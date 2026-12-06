@@ -19,6 +19,8 @@ import {
   Flame,
   Crosshair,
   Loader2,
+  CheckCircle2,
+  RefreshCw,
 } from 'lucide-react';
 
 interface SimulationState {
@@ -74,6 +76,11 @@ export const LiveSimulationMap: React.FC = () => {
   const [simState, setSimState] = useState<SimulationState | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [backendError, setBackendError] = useState<string | null>(null);
+  const [autoCloseEnabled, setAutoCloseEnabled] = useState<boolean>(true);
+  const [resolutionBanner, setResolutionBanner] = useState<string | null>(null);
+
+  const autoResolveTimersRef = useRef<Map<string, number>>(new Map());
+  const resolvingIncidentsRef = useRef<Set<string>>(new Set());
 
   // Active simulated vehicles moving on the map
   const [simulatedUnits, setSimulatedUnits] = useState<SimulatedUnit[]>([]);
@@ -840,6 +847,57 @@ export const LiveSimulationMap: React.FC = () => {
     return () => clearInterval(interval);
   }, [isPlaying, speedMultiplier, simulatedUnits.length]);
 
+  // 4B. Auto-resolve incidents once all dispatched units arrive ON_SCENE and finish rescue/response
+  useEffect(() => {
+    const timers = autoResolveTimersRef.current;
+
+    if (!isPlaying || !autoCloseEnabled || !simState?.incidents?.length) {
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+      timers.clear();
+      return;
+    }
+
+    const activeIds = new Set(simState.incidents.map((inc: any) => inc.id));
+    for (const [incId, timerId] of timers.entries()) {
+      if (!activeIds.has(incId)) {
+        window.clearTimeout(timerId);
+        timers.delete(incId);
+      }
+    }
+
+    simState.incidents.forEach((inc: any) => {
+      if (resolvingIncidentsRef.current.has(inc.id) || timers.has(inc.id)) {
+        return;
+      }
+      const incUnits = simulatedUnits.filter((u) => u.incidentId === inc.id);
+      if (incUnits.length === 0) {
+        return;
+      }
+      const allArrived = incUnits.every((u) => u.currentProgress >= 1.0);
+      if (!allArrived) {
+        return;
+      }
+
+      const rescueDelayMs = Math.max(1500, Math.round(4000 / Math.max(1, speedMultiplier * 0.5)));
+      const timerId = window.setTimeout(() => {
+        timers.delete(inc.id);
+        void handleResolveIncident(inc.id, {
+          auto: true,
+          trackingNumber: inc.trackingNumber,
+        });
+      }, rescueDelayMs);
+      timers.set(inc.id, timerId);
+    });
+  }, [isPlaying, autoCloseEnabled, speedMultiplier, simState, simulatedUnits]);
+
+  useEffect(() => {
+    const timers = autoResolveTimersRef.current;
+    return () => {
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+      timers.clear();
+    };
+  }, []);
+
   // 5A. Draw static route polylines only when simulation state or route visibility changes
   useEffect(() => {
     if (!mapRef.current || !layersRef.current) return;
@@ -982,18 +1040,45 @@ export const LiveSimulationMap: React.FC = () => {
   };
 
   // Resolve a single active incident and free its assigned fleet
-  const handleResolveIncident = async (incidentId: string) => {
+  const handleResolveIncident = async (
+    incidentId: string,
+    options?: { auto?: boolean; trackingNumber?: string }
+  ) => {
+    if (resolvingIncidentsRef.current.has(incidentId)) return;
+    resolvingIncidentsRef.current.add(incidentId);
+    const pendingTimer = autoResolveTimersRef.current.get(incidentId);
+    if (pendingTimer !== undefined) {
+      window.clearTimeout(pendingTimer);
+      autoResolveTimersRef.current.delete(incidentId);
+    }
+
     try {
-      setLoading(true);
-      const res = await fetch(buildApiUrl(`/api/incidents/${incidentId}/resolve`), { method: 'POST' });
+      if (!options?.auto) setLoading(true);
+      const res = await fetch(buildApiUrl(`/api/incidents/${incidentId}/resolve`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          operator: options?.auto ? 'simulation-auto-responder' : 'simulation-operator',
+        }),
+      });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
-      setSelectedIncident(null);
+      const label = options?.trackingNumber || incidentId;
+      setResolutionBanner(
+        options?.auto
+          ? `Rescue & response complete — closed ${label} and released dispatched units.`
+          : `Closed ${label} and released assigned units.`
+      );
+      window.setTimeout(() => {
+        setResolutionBanner((prev) => (prev && prev.includes(label) ? null : prev));
+      }, 5000);
+      setSelectedIncident((prev: any) => (prev?.id === incidentId ? null : prev));
       await fetchSimulationState();
     } catch (err: any) {
       setBackendError(`Failed to resolve incident (${err?.message || 'network error'}).`);
     } finally {
+      resolvingIncidentsRef.current.delete(incidentId);
       setLoading(false);
     }
   };
@@ -1050,6 +1135,30 @@ export const LiveSimulationMap: React.FC = () => {
             title="Reset Fleet & Missions"
           >
             <RotateCcw className="w-4 h-4" />
+          </button>
+
+          <button
+            onClick={() => {
+              setLoading(true);
+              void fetchSimulationState();
+            }}
+            className="p-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl border border-slate-700 transition"
+            title="Refresh Simulation State"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-emerald-400' : ''}`} />
+          </button>
+
+          <button
+            onClick={() => setAutoCloseEnabled((prev) => !prev)}
+            className={`px-2.5 py-2 rounded-xl border text-[11px] font-semibold transition flex items-center gap-1.5 ${
+              autoCloseEnabled
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                : 'bg-slate-800 border-slate-700 text-slate-400'
+            }`}
+            title="Automatically close incidents after dispatched units complete rescue/response on scene"
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            <span>Auto-Close {autoCloseEnabled ? 'ON' : 'OFF'}</span>
           </button>
 
           {loading && (
@@ -1241,6 +1350,14 @@ export const LiveSimulationMap: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* 1B. AUTO-CLOSE RESOLUTION BANNER */}
+      {resolutionBanner && (
+        <div className="absolute top-20 left-1/2 -translate-x-1/2 z-[1001] bg-emerald-950/95 border border-emerald-500/50 text-emerald-200 px-4 py-2 rounded-xl shadow-xl text-xs font-semibold flex items-center gap-2 backdrop-blur-md">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>{resolutionBanner}</span>
+        </div>
+      )}
 
       {/* 5. INCIDENT DETAILS DRAWER (Slide-out when an incident marker is clicked) */}
       {selectedIncident && (
