@@ -373,6 +373,7 @@ export interface AgentLog {
 }
 
 export type UserRole =
+  | 'MASTER_ADMIN'
   | 'ADMIN'
   | 'HOSPITAL_STAFF'
   | 'POLICE_OPERATOR'

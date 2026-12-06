@@ -19,6 +19,7 @@ export async function seedDatabase() {
   const seedData = JSON.parse(rawData);
 
   const standardPasswordHash = bcrypt.hashSync('emergency123', 10);
+  const masterAdminPasswordHash = bcrypt.hashSync('Admin@123', 10);
 
   await db.transaction(async (tx) => {
     // 3. Insert Roles
@@ -60,7 +61,7 @@ export async function seedDatabase() {
         [
           user.id,
           user.email,
-          standardPasswordHash,
+          user.email === 'masteradmin@marco.gov' ? masterAdminPasswordHash : standardPasswordHash,
           user.fullName,
           user.phone,
           user.role,

@@ -3,6 +3,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { DatabaseSync } from 'node:sqlite';
 import pg from 'pg';
+import bcrypt from 'bcryptjs';
 import { config } from '../config/index.js';
 
 const { Pool, types } = pg;
@@ -377,7 +378,65 @@ class DatabaseManager implements DbExecutor {
     const schemaSql = fs.readFileSync(schemaPath, 'utf8');
     await this.execute(schemaSql);
     await this.ensureUserVerificationColumns();
+    await this.ensureMasterAdminBootstrap();
     console.log(`[DB] ${this.provider.toUpperCase()} schema initialized successfully.`);
+  }
+
+  private async ensureMasterAdminBootstrap(): Promise<void> {
+    await this.run(
+      `INSERT INTO roles (name, description, permissions)
+       VALUES (?, ?, ?)
+       ON CONFLICT (name) DO UPDATE SET
+         description = EXCLUDED.description,
+         permissions = EXCLUDED.permissions`,
+      [
+        'MASTER_ADMIN',
+        'Root system authority with full access to create, modify, grant, and revoke Administrator accounts',
+        JSON.stringify({ all: true, canManageAdmins: true }),
+      ]
+    );
+
+    const existingMaster = await this.queryOne<{ id: string }>(
+      'SELECT id FROM users WHERE email = ?',
+      ['masteradmin@marco.gov']
+    );
+
+    if (!existingMaster) {
+      const passwordHash = bcrypt.hashSync('Admin@123', 10);
+      const now = new Date().toISOString();
+      await this.run(
+        `INSERT INTO users (
+          id, email, password_hash, full_name, phone, role, organization_id,
+          is_2fa_enabled, two_factor_secret, failed_login_attempts,
+          is_active, is_verified, verification_status, verified_at, verified_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          'u-master-admin-001',
+          'masteradmin@marco.gov',
+          passwordHash,
+          'MARCO Master Administrator',
+          '+91-9800000000',
+          'MASTER_ADMIN',
+          null,
+          this.bool(false),
+          null,
+          0,
+          this.bool(true),
+          this.bool(true),
+          'VERIFIED',
+          now,
+          'system-bootstrap',
+          now,
+          now,
+        ]
+      );
+    }
+
+    // Ensure admin accounts do not stay stuck with legacy mandatory 2FA from prior boots
+    await this.run(
+      'UPDATE users SET is_2fa_enabled = ?, two_factor_secret = NULL WHERE email IN (?, ?)',
+      [this.bool(false), 'admin@aegis.gov', 'masteradmin@marco.gov']
+    );
   }
 
   private async ensureUserVerificationColumns(): Promise<void> {

@@ -9,6 +9,14 @@
   },
   "roles": [
     {
+      "name": "MASTER_ADMIN",
+      "description": "Root system authority with full access to create, modify, grant, and revoke Administrator accounts",
+      "permissions": {
+        "all": true,
+        "canManageAdmins": true
+      }
+    },
+    {
       "name": "ADMIN",
       "description": "Full administrative control, override capabilities, user & agent management",
       "permissions": {
@@ -65,6 +73,16 @@
     }
   ],
   "users": [
+    {
+      "id": "u-master-admin-001",
+      "email": "masteradmin@marco.gov",
+      "passwordHash": "$2a$10$wT8K8C59gG6Yy.Q0i1uH4Oh6yYxTeqq.qB0bZ9lCsm0XmD2Z3O74O",
+      "fullName": "MARCO Master Administrator",
+      "phone": "+91-9800000000",
+      "role": "MASTER_ADMIN",
+      "is2FAEnabled": false,
+      "organizationId": null
+    },
     {
       "id": "u-admin-001",
       "email": "admin@aegis.gov",
