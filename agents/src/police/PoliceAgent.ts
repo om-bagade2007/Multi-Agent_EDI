@@ -139,40 +139,26 @@ export class PoliceAgent extends BaseAgent {
     for (const targetType of requirements.requiredTypes) {
       let bestUnit: PoliceUnit | null = null;
       let shortestDist = Infinity;
+      let bestEffectiveScore = Infinity;
 
-      // 1. Try to find unit of exact requested type
+      // Distance-first selection with a 1.5 km specialty tie-breaker so a distant
+      // specialized unit (e.g. Kothrud TRAFFIC) never displaces a much closer station (e.g. Bibwewadi).
       for (const u of available) {
         if (usedUnitIds.has(u.id)) continue;
 
-        if (u.type === targetType) {
-          const dist = calculateHaversineDistanceKm(
-            u.location.latitude,
-            u.location.longitude,
-            incidentLat,
-            incidentLng
-          );
-          if (dist < shortestDist) {
-            shortestDist = dist;
-            bestUnit = u;
-          }
-        }
-      }
+        const dist = calculateHaversineDistanceKm(
+          u.location.latitude,
+          u.location.longitude,
+          incidentLat,
+          incidentLng
+        );
+        const specialtyBonusKm = u.type === targetType ? 1.5 : 0;
+        const effectiveScore = dist - specialtyBonusKm;
 
-      // 2. Fallback to any closest available unit if exact type is unavailable
-      if (!bestUnit) {
-        for (const u of available) {
-          if (usedUnitIds.has(u.id)) continue;
-
-          const dist = calculateHaversineDistanceKm(
-            u.location.latitude,
-            u.location.longitude,
-            incidentLat,
-            incidentLng
-          );
-          if (dist < shortestDist) {
-            shortestDist = dist;
-            bestUnit = u;
-          }
+        if (effectiveScore < bestEffectiveScore) {
+          bestEffectiveScore = effectiveScore;
+          shortestDist = dist;
+          bestUnit = u;
         }
       }
 

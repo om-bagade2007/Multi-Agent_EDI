@@ -24,6 +24,26 @@ import {
   RefreshCw,
 } from 'lucide-react';
 
+interface TrafficSignalNode {
+  id: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+  cycleSeconds: number;
+  greenSeconds: number;
+  yellowSeconds: number;
+  phaseOffsetSeconds: number;
+  source?: string;
+}
+
+interface PuneTrafficProfile {
+  istTimeLabel: string;
+  level: 'CLEAR' | 'LIGHT' | 'MODERATE' | 'HEAVY';
+  civilianFactor: number;
+  emergencyFactor: number;
+  description: string;
+}
+
 interface SimulationState {
   simulationTime: string;
   incidents: any[];
@@ -35,6 +55,8 @@ interface SimulationState {
   evacuationZones: any[];
   activeMissions: any[];
   recentLogs: any[];
+  trafficSignals?: TrafficSignalNode[];
+  trafficProfile?: PuneTrafficProfile;
 }
 
 interface SimulatedUnit {
@@ -53,6 +75,36 @@ interface SimulatedUnit {
   speedMultiplier: number;
   estimatedArrivalMinutes: number;
   distanceKm: number;
+  clearedSignalIds?: string[];
+  holdingSignalId?: string;
+  holdingAtSignal?: string;
+  signalHoldSecondsRemaining?: number;
+}
+
+function getClientSignalState(
+  signal: TrafficSignalNode,
+  nowMs = Date.now()
+): { phase: 'GREEN' | 'YELLOW' | 'RED'; secondsRemaining: number } {
+  const cycle = Math.max(30, signal.cycleSeconds || 90);
+  const totalSec = Math.floor(nowMs / 1000);
+  const elapsed = (((totalSec + (signal.phaseOffsetSeconds || 0)) % cycle) + cycle) % cycle;
+  if (elapsed < signal.greenSeconds) {
+    return { phase: 'GREEN', secondsRemaining: signal.greenSeconds - elapsed };
+  }
+  if (elapsed < signal.greenSeconds + (signal.yellowSeconds || 4)) {
+    return { phase: 'YELLOW', secondsRemaining: signal.greenSeconds + (signal.yellowSeconds || 4) - elapsed };
+  }
+  return { phase: 'RED', secondsRemaining: cycle - elapsed };
+}
+
+function haversineDistanceKm(aLat: number, aLng: number, bLat: number, bLng: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(bLat - aLat);
+  const dLng = toRad(bLng - aLng);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(aLat)) * Math.cos(toRad(bLat)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 function estimateFallbackRouteMetrics(
@@ -96,6 +148,7 @@ export const LiveSimulationMap: React.FC = () => {
     incidents: L.LayerGroup;
     units: L.LayerGroup;
     routes: L.LayerGroup;
+    signals: L.LayerGroup;
     hospitals: L.LayerGroup;
     police: L.LayerGroup;
     fire: L.LayerGroup;
@@ -106,6 +159,8 @@ export const LiveSimulationMap: React.FC = () => {
   // Simulation controls state
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(1);
+  const [signalClockMs, setSignalClockMs] = useState<number>(() => Date.now());
+  const trafficSignalsRef = useRef<TrafficSignalNode[]>([]);
   const [selectedIncident, setSelectedIncident] = useState<any | null>(null);
   const [isTimelineOpen, setIsTimelineOpen] = useState<boolean>(true);
   const [simState, setSimState] = useState<SimulationState | null>(null);
@@ -128,6 +183,7 @@ export const LiveSimulationMap: React.FC = () => {
     incidents: true,
     units: true,
     routes: true,
+    signals: true,
     hospitals: true,
     police: true,
     fire: true,
@@ -453,6 +509,10 @@ export const LiveSimulationMap: React.FC = () => {
           currentLng: pos.lng,
           bearing: pos.bearing,
           status: existing.status,
+          clearedSignalIds: existing.clearedSignalIds,
+          holdingSignalId: existing.holdingSignalId,
+          holdingAtSignal: existing.holdingAtSignal,
+          signalHoldSecondsRemaining: existing.signalHoldSecondsRemaining,
         };
       })
     );
@@ -522,6 +582,7 @@ export const LiveSimulationMap: React.FC = () => {
       incidents: L.layerGroup().addTo(map),
       units: L.layerGroup().addTo(map),
       routes: L.layerGroup().addTo(map),
+      signals: L.layerGroup().addTo(map),
       hospitals: L.layerGroup().addTo(map),
       police: L.layerGroup().addTo(map),
       fire: L.layerGroup().addTo(map),
@@ -891,9 +952,50 @@ export const LiveSimulationMap: React.FC = () => {
         layers.evacuation.addLayer(marker);
       });
     }
+    trafficSignalsRef.current = simState?.trafficSignals || [];
   }, [simState, visibleLayers]);
 
-  // 4. Animation Engine: Moves active units along road waypoints scaled to real ETA (1x = exact ETA clock)
+  // 3B. Live Traffic Signal Phase Clock & Map Layer
+  useEffect(() => {
+    if (!isPlaying || !visibleLayers.signals || !(simState?.trafficSignals?.length)) return;
+    const timer = window.setInterval(() => {
+      setSignalClockMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isPlaying, visibleLayers.signals, simState?.trafficSignals?.length]);
+
+  useEffect(() => {
+    if (!mapRef.current || !layersRef.current) return;
+    const signalLayer = layersRef.current.signals;
+    signalLayer.clearLayers();
+    if (!visibleLayers.signals || !simState?.trafficSignals?.length) return;
+
+    simState.trafficSignals.forEach((sig) => {
+      const state = getClientSignalState(sig, signalClockMs);
+      const color =
+        state.phase === 'GREEN'
+          ? '#22C55E'
+          : state.phase === 'YELLOW'
+          ? '#FACC15'
+          : '#EF4444';
+
+      const sigIcon = L.divIcon({
+        className: 'custom-traffic-signal-pin',
+        html: `<div style="width:12px;height:12px;border-radius:50%;background:${color};border:2px solid #0F172A;box-shadow:0 0 8px ${color};transform:translate(-50%,-50%);"></div>`,
+        iconSize: [0, 0],
+        iconAnchor: [0, 0],
+      });
+
+      const marker = L.marker([sig.latitude, sig.longitude], { icon: sigIcon });
+      marker.bindTooltip(
+        `<strong>🚦 ${sig.name}</strong><br/>Phase: <strong style="color:${color}">${state.phase}</strong> (${state.secondsRemaining}s)<br/>Cycle: ${sig.cycleSeconds}s`,
+        { direction: 'top', offset: [0, -6] }
+      );
+      signalLayer.addLayer(marker);
+    });
+  }, [simState?.trafficSignals, visibleLayers.signals, signalClockMs]);
+
+  // 4. Animation Engine: Moves active units along road waypoints scaled to real ETA & red-signal siren holds
   useEffect(() => {
     if (!isPlaying || simulatedUnits.length === 0) return;
 
@@ -902,6 +1004,7 @@ export const LiveSimulationMap: React.FC = () => {
       const nowMs = Date.now();
       const dtSeconds = Math.min(1.0, Math.max(0.02, (nowMs - lastTickMs) / 1000));
       lastTickMs = nowMs;
+      const signals = trafficSignalsRef.current;
 
       setSimulatedUnits((prevUnits) => {
         if (prevUnits.every((unit) => unit.currentProgress >= 1.0)) {
@@ -911,7 +1014,25 @@ export const LiveSimulationMap: React.FC = () => {
           if (unit.currentProgress >= 1.0) {
             return unit;
           }
-          // At 1x speed, travel takes estimatedArrivalMinutes * 60 seconds; 2x/5x accelerate proportionally
+
+          const cleared = unit.clearedSignalIds ? [...unit.clearedSignalIds] : [];
+
+          // Check if unit is currently paused at a RED intersection under emergency siren preemption (max 5s real hold)
+          if (unit.holdingSignalId) {
+            const heldSig = signals.find((s) => s.id === unit.holdingSignalId);
+            const sigState = heldSig ? getClientSignalState(heldSig, nowMs) : null;
+            const nextHold = (unit.signalHoldSecondsRemaining ?? 0) - dtSeconds * speedMultiplier;
+            if (heldSig && sigState?.phase === 'RED' && nextHold > 0) {
+              return {
+                ...unit,
+                holdingAtSignal: heldSig.name,
+                signalHoldSecondsRemaining: nextHold,
+              };
+            }
+            cleared.push(unit.holdingSignalId);
+          }
+
+          // Advance progress calibrated so 1x speed arrives on scene matching estimatedArrivalMinutes
           const totalDurationSeconds = Math.max(30, (unit.estimatedArrivalMinutes || 1) * 60);
           const stepDelta = (dtSeconds / totalDurationSeconds) * speedMultiplier;
           let nextProgress = unit.currentProgress + stepDelta;
@@ -926,6 +1047,32 @@ export const LiveSimulationMap: React.FC = () => {
 
           const { lat, lng, bearing } = interpolatePosition(unit.waypoints, nextProgress);
 
+          // Check if unit entered a nearby RED signal along the route (< 65m)
+          if (nextProgress < 0.98 && signals.length > 0) {
+            for (const sig of signals) {
+              if (cleared.includes(sig.id)) continue;
+              if (haversineDistanceKm(lat, lng, sig.latitude, sig.longitude) <= 0.065) {
+                const sigState = getClientSignalState(sig, nowMs);
+                if (sigState.phase === 'RED') {
+                  return {
+                    ...unit,
+                    currentProgress: nextProgress,
+                    currentLat: lat,
+                    currentLng: lng,
+                    bearing,
+                    status: 'EN_ROUTE',
+                    clearedSignalIds: cleared,
+                    holdingSignalId: sig.id,
+                    holdingAtSignal: sig.name,
+                    signalHoldSecondsRemaining: Math.min(5, sigState.secondsRemaining),
+                  };
+                }
+                cleared.push(sig.id);
+                break;
+              }
+            }
+          }
+
           return {
             ...unit,
             currentProgress: nextProgress,
@@ -933,6 +1080,10 @@ export const LiveSimulationMap: React.FC = () => {
             currentLng: lng,
             bearing,
             status: nextStatus,
+            clearedSignalIds: cleared,
+            holdingSignalId: undefined,
+            holdingAtSignal: undefined,
+            signalHoldSecondsRemaining: undefined,
           };
         });
       });
@@ -1089,8 +1240,11 @@ export const LiveSimulationMap: React.FC = () => {
           unit.currentProgress >= 1.0
             ? 'Arrived on scene'
             : `${formatRemainingEta(unit, speedMultiplier)} (${speedMultiplier}x · Est. ${unit.estimatedArrivalMinutes}m @ 1x)`;
+        const signalHoldLine = unit.holdingAtSignal
+          ? `<br/><span style="color:#FACC15;">🚦 Siren Hold: ${unit.holdingAtSignal}</span>`
+          : '';
         marker.bindTooltip(
-          `<strong>${unit.callSign}</strong> (${unit.kind})<br/>Status: <strong>${unit.status}</strong> · ${Math.round(unit.currentProgress * 100)}%<br/>ETA: <strong>${etaText}</strong><br/>Heading: ${unit.bearing.toFixed(0)}°`,
+          `<strong>${unit.callSign}</strong> (${unit.kind})<br/>Status: <strong>${unit.status}</strong> · ${Math.round(unit.currentProgress * 100)}%<br/>ETA: <strong>${etaText}</strong>${signalHoldLine}<br/>Heading: ${unit.bearing.toFixed(0)}°`,
           { direction: 'top', offset: [0, -12] }
         );
 
@@ -1394,6 +1548,15 @@ export const LiveSimulationMap: React.FC = () => {
             Shelters
           </button>
           <button
+            onClick={() => setVisibleLayers((p) => ({ ...p, signals: !p.signals }))}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition whitespace-nowrap ${
+              visibleLayers.signals ? 'bg-slate-800 border-emerald-500/50 text-emerald-300' : 'bg-slate-900 border-slate-800 text-slate-500'
+            }`}
+            title="Show live Pune OSM traffic signals & intersection signal cycles"
+          >
+            Signals ({simState?.trafficSignals?.length ?? 0})
+          </button>
+          <button
             onClick={handleFitFacilities}
             className="px-2.5 py-1 rounded-lg text-[11px] font-semibold border bg-slate-800 border-slate-700 text-slate-300 hover:text-white transition whitespace-nowrap"
             title="Fit all facilities including Sudumbare NDRF"
@@ -1456,6 +1619,24 @@ export const LiveSimulationMap: React.FC = () => {
             </span>
             <span className="text-[11px] font-mono text-amber-400">{simState?.disasterTeams?.length ?? 0} BATTALIONS</span>
           </div>
+          {simState?.trafficProfile && (
+            <div className="pt-1.5 mt-1.5 border-t border-slate-800/80 flex items-center justify-between text-slate-300" title={simState.trafficProfile.description}>
+              <span className="flex items-center gap-1.5 text-[11px]">
+                <span>🚦</span> Traffic ({simState.trafficProfile.istTimeLabel})
+              </span>
+              <span
+                className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-bold ${
+                  simState.trafficProfile.level === 'HEAVY'
+                    ? 'bg-red-500/20 text-red-400'
+                    : simState.trafficProfile.level === 'MODERATE'
+                    ? 'bg-amber-500/20 text-amber-300'
+                    : 'bg-emerald-500/20 text-emerald-400'
+                }`}
+              >
+                {simState.trafficProfile.level} ({simState.trafficProfile.emergencyFactor.toFixed(2)}x)
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1566,6 +1747,11 @@ export const LiveSimulationMap: React.FC = () => {
                           <div className="text-[10px] text-slate-400">
                             {unit.kind} · {unit.waypoints.length > 3 ? 'OSRM Road' : 'Direct'} · {unit.distanceKm.toFixed(1)} km · Est {unit.estimatedArrivalMinutes}m
                           </div>
+                          {unit.holdingAtSignal && (
+                            <div className="text-[10px] text-amber-400 font-semibold">
+                              🚦 Siren Hold: {unit.holdingAtSignal}
+                            </div>
+                          )}
                         </div>
                       </div>
                       <div className="text-right">

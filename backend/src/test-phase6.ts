@@ -5,6 +5,7 @@ import { incidentService } from './services/incidentService.js';
 import { hospitalService } from './services/hospitalService.js';
 import { dispatchService } from './services/dispatchService.js';
 import { disasterService } from './services/disasterService.js';
+import { trafficSignalService } from './services/trafficSignalService.js';
 import {
   calculateHaversineDistanceKm,
   generateSimulatedRouteWaypoints,
@@ -240,8 +241,30 @@ async function runPhase6Tests() {
 
   console.log(`  [PASS] Simulation fleet reset completed: ${ambAvailable} ambulances, ${policeAvailable} police cruisers, ${fireAvailable} fire apparatus ready for redeployment`);
 
+  // ---------------------------------------------------------------------------
+  // 8. Testing Pune OSM Traffic Signals & IST Traffic Timing Adjustment
+  // ---------------------------------------------------------------------------
+  console.log('\n--- 8. Testing Pune OSM Traffic Signals & Peak-Hour ETA Estimation ---');
+  const signals = trafficSignalService.getSignals();
+  assert.ok(signals.length >= 25, `Pune/PCMC signal registry populated (${signals.length} signals)`);
+  const trafficProfile = trafficSignalService.getPuneTrafficProfile();
+  assert.ok(trafficProfile.emergencyFactor > 0.8 && trafficProfile.istTimeLabel.includes('IST'), 'IST traffic profile computed');
+
+  const routeTraffic = trafficSignalService.analyzeRouteTraffic(
+    [
+      { lat: 18.4486, lng: 73.8586 }, // Katraj Chowk
+      { lat: 18.4744, lng: 73.8648 }, // Bibwewadi Signal
+      { lat: 18.5018, lng: 73.8636 }, // Swargate Jedhe Chowk
+    ],
+    6,
+    'POLICE_UNIT'
+  );
+  assert.ok(routeTraffic.signalCount >= 3, `Detected signals along Katraj->Swargate route (Actual: ${routeTraffic.signalCount})`);
+  assert.ok(routeTraffic.adjustedDurationMinutes >= 6, `Adjusted ETA accounts for traffic & signals (${routeTraffic.adjustedDurationMinutes}m)`);
+  console.log(`  [PASS] Traffic & signals verified: ${routeTraffic.signalCount} signals crossed, ETA ${routeTraffic.adjustedDurationMinutes}m (${trafficProfile.level})`);
+
   console.log('===============================================================');
-  console.log(`[SUCCESS] All 25/25 Phase 6 tests PASSED!`);
+  console.log(`[SUCCESS] All Phase 6 tests PASSED!`);
   console.log('===============================================================');
   process.exit(0);
 }

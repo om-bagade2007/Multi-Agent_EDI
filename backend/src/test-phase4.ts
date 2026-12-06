@@ -180,6 +180,18 @@ async function runPhase4Tests() {
     currentMission.dispatchedFleet.disasterTeams.length;
   assert(totalMissionUnits >= 1 && totalMissionUnits <= 2, `Total mission vehicles capped at 1-2 units (Actual: ${totalMissionUnits})`);
 
+  // TEST 7: Nearest-Station Proximity Regression (Katraj/Kondhwa GPS must dispatch Bibwewadi PATROL-51 over Kothrud PATROL-31)
+  const katrajPoliceMatch = policeAgent.selectNearestUnits(
+    allPoliceUnits.map((u) => ({ ...u, status: 'AVAILABLE' })),
+    18.4432,
+    73.8810,
+    { count: 1, requiredTypes: ['TRAFFIC'], tacticalNotes: 'Traffic accident proximity check' }
+  );
+  assert(
+    katrajPoliceMatch.length === 1 && katrajPoliceMatch[0].unit.callSign === 'PATROL-51',
+    `Katraj/Kondhwa accident dispatches closest Bibwewadi unit PATROL-51 (Actual: ${katrajPoliceMatch[0]?.unit.callSign})`
+  );
+
   console.log('===============================================================');
   console.log(`[SUCCESS] All ${passed}/${total} Phase 4 tests PASSED!`);
   console.log('===============================================================');

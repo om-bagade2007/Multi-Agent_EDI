@@ -166,40 +166,25 @@ export class FireAgent extends BaseAgent {
     for (const targetType of requirements.requiredTypes) {
       let bestTruck: FireTruck | null = null;
       let shortestDist = Infinity;
+      let bestEffectiveScore = Infinity;
 
-      // 1. Try to find truck of exact requested apparatus type
+      // Distance-first selection with a 2.5 km specialty bonus so close stations aren't bypassed by far units
       for (const t of available) {
         if (usedTruckIds.has(t.id)) continue;
 
-        if (t.type === targetType) {
-          const dist = calculateHaversineDistanceKm(
-            t.location.latitude,
-            t.location.longitude,
-            incidentLat,
-            incidentLng
-          );
-          if (dist < shortestDist) {
-            shortestDist = dist;
-            bestTruck = t;
-          }
-        }
-      }
+        const dist = calculateHaversineDistanceKm(
+          t.location.latitude,
+          t.location.longitude,
+          incidentLat,
+          incidentLng
+        );
+        const specialtyBonusKm = t.type === targetType ? 2.5 : 0;
+        const effectiveScore = dist - specialtyBonusKm;
 
-      // 2. Fallback to any closest available truck if exact type is unavailable
-      if (!bestTruck) {
-        for (const t of available) {
-          if (usedTruckIds.has(t.id)) continue;
-
-          const dist = calculateHaversineDistanceKm(
-            t.location.latitude,
-            t.location.longitude,
-            incidentLat,
-            incidentLng
-          );
-          if (dist < shortestDist) {
-            shortestDist = dist;
-            bestTruck = t;
-          }
+        if (effectiveScore < bestEffectiveScore) {
+          bestEffectiveScore = effectiveScore;
+          shortestDist = dist;
+          bestTruck = t;
         }
       }
 

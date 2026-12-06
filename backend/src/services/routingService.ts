@@ -2,6 +2,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { config } from '../config/index.js';
 import { db } from '../db/index.js';
+import { trafficSignalService, TrafficCongestionLevel } from './trafficSignalService.js';
 import {
   RouteWaypoint,
   AllocationPersistInput,
@@ -18,6 +19,10 @@ export interface RoadRouteResult {
   durationMinutes: number;
   waypoints: RouteWaypoint[];
   isRoadGeometry: boolean;
+  signalCount?: number;
+  signalDelaySeconds?: number;
+  trafficFactor?: number;
+  trafficLevel?: TrafficCongestionLevel;
 }
 
 const ROUTE_CACHE_MAX = 500;
@@ -178,10 +183,29 @@ async function fetchOrsRoute(
   };
 }
 
+function applyTrafficAndSignals(
+  baseRoute: RoadRouteResult,
+  vehicleType: EmergencyVehicleCategory
+): RoadRouteResult {
+  const analysis = trafficSignalService.analyzeRouteTraffic(
+    baseRoute.waypoints,
+    baseRoute.durationMinutes,
+    vehicleType
+  );
+  return {
+    ...baseRoute,
+    durationMinutes: analysis.adjustedDurationMinutes,
+    signalCount: analysis.signalCount,
+    signalDelaySeconds: analysis.signalDelaySeconds,
+    trafficFactor: analysis.trafficFactor,
+    trafficLevel: analysis.trafficLevel,
+  };
+}
+
 class RoutingService {
   /**
-   * Computes a real road-following route using OSRM/ORS, falling back gracefully
-   * to simulated waypoints only if road providers are disabled or unreachable.
+   * Computes a real road-following route using OSRM/ORS with IST Pune traffic
+   * and OSM traffic-signal delays, falling back gracefully to simulated waypoints.
    */
   public async getRoadRoute(
     startLat: number,
@@ -200,16 +224,23 @@ class RoutingService {
           { lat: Number(endLat.toFixed(6)), lng: Number(endLng.toFixed(6)) },
         ],
         isRoadGeometry: true,
+        signalCount: 0,
+        signalDelaySeconds: 0,
+        trafficFactor: 1,
+        trafficLevel: trafficSignalService.getPuneTrafficProfile().level,
       };
     }
 
     const cacheKey = makeCacheKey(startLat, startLng, endLat, endLng);
     const cached = routeCache.get(cacheKey);
     if (cached) {
-      return {
-        ...cached,
-        durationMinutes: estimateTravelTimeMinutes(cached.distanceKm, vehicleType),
-      };
+      return applyTrafficAndSignals(
+        {
+          ...cached,
+          durationMinutes: estimateTravelTimeMinutes(cached.distanceKm, vehicleType),
+        },
+        vehicleType
+      );
     }
 
     const provider = config.routing.provider;
@@ -220,14 +251,14 @@ class RoutingService {
           const orsResult = await fetchOrsRoute(startLat, startLng, endLat, endLng, vehicleType);
           if (orsResult) {
             setCachedRoute(cacheKey, orsResult);
-            return orsResult;
+            return applyTrafficAndSignals(orsResult, vehicleType);
           }
         }
 
         const osrmResult = await fetchOsrmRoute(startLat, startLng, endLat, endLng, vehicleType);
         if (osrmResult) {
           setCachedRoute(cacheKey, osrmResult);
-          return osrmResult;
+          return applyTrafficAndSignals(osrmResult, vehicleType);
         }
       } catch (err: any) {
         console.warn(`[RoutingService] Road route lookup failed, using fallback waypoints: ${err?.message || err}`);
@@ -235,13 +266,16 @@ class RoutingService {
     }
 
     const distanceKm = Number(calculateHaversineDistanceKm(startLat, startLng, endLat, endLng).toFixed(2));
-    return {
-      provider: 'Haversine-Fallback',
-      distanceKm,
-      durationMinutes: estimateTravelTimeMinutes(distanceKm, vehicleType),
-      waypoints: generateSimulatedRouteWaypoints(startLat, startLng, endLat, endLng, 12),
-      isRoadGeometry: false,
-    };
+    return applyTrafficAndSignals(
+      {
+        provider: 'Haversine-Fallback',
+        distanceKm,
+        durationMinutes: estimateTravelTimeMinutes(distanceKm, vehicleType),
+        waypoints: generateSimulatedRouteWaypoints(startLat, startLng, endLat, endLng, 12),
+        isRoadGeometry: false,
+      },
+      vehicleType
+    );
   }
 }
 

@@ -5,6 +5,7 @@ import { config, isOriginAllowed } from './config/index.js';
 import { db } from './db/index.js';
 import { seedDatabase, upgradeLegacySeedFacilitiesIfNeeded } from './db/seed.js';
 import { routingService } from './services/routingService.js';
+import { trafficSignalService } from './services/trafficSignalService.js';
 import { socketService } from './services/socketService.js';
 import { eventBus } from './services/eventBus.js';
 import { incidentService } from './services/incidentService.js';
@@ -1142,6 +1143,7 @@ export function createApp() {
   // 1. Get full aggregated simulation state for live map visualization
   app.get('/api/simulation/state', async (_req: Request, res: Response) => {
     try {
+      trafficSignalService.triggerBackgroundOsmSyncIfStale();
       const [
         allIncidents,
         hospitals,
@@ -1179,6 +1181,21 @@ export function createApp() {
         evacuationZones,
         activeMissions,
         recentLogs,
+        trafficSignals: trafficSignalService.getSignals(),
+        trafficProfile: trafficSignalService.getPuneTrafficProfile(),
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/simulation/traffic/sync', async (_req: Request, res: Response) => {
+    try {
+      const result = await trafficSignalService.syncOsmTrafficSignals(true);
+      return res.json({
+        success: true,
+        ...result,
+        trafficProfile: trafficSignalService.getPuneTrafficProfile(),
       });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -1842,6 +1859,10 @@ export function createApp() {
         provider: route.provider,
         distanceKm: route.distanceKm,
         durationMinutes: route.durationMinutes,
+        signalCount: route.signalCount ?? 0,
+        signalDelaySeconds: route.signalDelaySeconds ?? 0,
+        trafficFactor: route.trafficFactor ?? 1,
+        trafficLevel: route.trafficLevel ?? 'MODERATE',
         isRoadGeometry: route.isRoadGeometry,
         waypoints: route.waypoints.map((wp) => ({
           latitude: wp.lat,

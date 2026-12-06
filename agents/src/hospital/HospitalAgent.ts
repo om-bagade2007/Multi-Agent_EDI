@@ -179,39 +179,24 @@ export class HospitalAgent extends BaseAgent {
 
     let bestAmbulance: Ambulance | null = null;
     let shortestDist = Infinity;
+    let bestEffectiveScore = Infinity;
 
-    // Prioritize Advanced Life Support (ALS) for severity >= 3
+    // Prioritize ALS for severity >= 3 only within a 2 km proximity advantage so closer ambulances aren't bypassed
     const preferredType = severity >= 3 ? 'ADVANCED_LIFE_SUPPORT' : 'BASIC_LIFE_SUPPORT';
 
-    // First check preferred type
     for (const amb of available) {
-      if (amb.type === preferredType) {
-        const dist = calculateHaversineDistanceKm(
-          amb.location.latitude,
-          amb.location.longitude,
-          incidentLat,
-          incidentLng
-        );
-        if (dist < shortestDist) {
-          shortestDist = dist;
-          bestAmbulance = amb;
-        }
-      }
-    }
-
-    // Fallback to any available ambulance if no preferred type found
-    if (!bestAmbulance) {
-      for (const amb of available) {
-        const dist = calculateHaversineDistanceKm(
-          amb.location.latitude,
-          amb.location.longitude,
-          incidentLat,
-          incidentLng
-        );
-        if (dist < shortestDist) {
-          shortestDist = dist;
-          bestAmbulance = amb;
-        }
+      const dist = calculateHaversineDistanceKm(
+        amb.location.latitude,
+        amb.location.longitude,
+        incidentLat,
+        incidentLng
+      );
+      const specialtyBonusKm = amb.type === preferredType ? 2.0 : 0;
+      const effectiveScore = dist - specialtyBonusKm;
+      if (effectiveScore < bestEffectiveScore) {
+        bestEffectiveScore = effectiveScore;
+        shortestDist = dist;
+        bestAmbulance = amb;
       }
     }
 
