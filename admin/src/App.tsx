@@ -1,17 +1,38 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { io } from 'socket.io-client';
 import { api } from './services/api';
 import { AdminLoginScreen } from './components/AdminLoginScreen';
 import { Sidebar, AdminTab } from './components/Sidebar';
 import { Header } from './components/Header';
 import { CommandCenterTab } from './components/CommandCenterTab';
-import { MasterControlsTab } from './components/MasterControlsTab';
-import { ResourceManagementTab } from './components/ResourceManagementTab';
-import { UserManagementTab } from './components/UserManagementTab';
-import { AuditLogsTab } from './components/AuditLogsTab';
-import { ReportsTab } from './components/ReportsTab';
-import { BroadcastTab } from './components/BroadcastTab';
-import { SystemHealthTab } from './components/SystemHealthTab';
+
+const MasterControlsTab = lazy(() =>
+  import('./components/MasterControlsTab').then((m) => ({ default: m.MasterControlsTab }))
+);
+const ResourceManagementTab = lazy(() =>
+  import('./components/ResourceManagementTab').then((m) => ({ default: m.ResourceManagementTab }))
+);
+const UserManagementTab = lazy(() =>
+  import('./components/UserManagementTab').then((m) => ({ default: m.UserManagementTab }))
+);
+const AuditLogsTab = lazy(() =>
+  import('./components/AuditLogsTab').then((m) => ({ default: m.AuditLogsTab }))
+);
+const ReportsTab = lazy(() =>
+  import('./components/ReportsTab').then((m) => ({ default: m.ReportsTab }))
+);
+const BroadcastTab = lazy(() =>
+  import('./components/BroadcastTab').then((m) => ({ default: m.BroadcastTab }))
+);
+const SystemHealthTab = lazy(() =>
+  import('./components/SystemHealthTab').then((m) => ({ default: m.SystemHealthTab }))
+);
+
+const AdminTabFallback = () => (
+  <div className="bg-[#111827] border border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-400">
+    Loading panel...
+  </div>
+);
 
 export default function App() {
   const [authStatus, setAuthStatus] = useState<'checking' | 'signed-out' | 'authenticated'>('checking');
@@ -175,7 +196,7 @@ export default function App() {
       if (refreshTimer !== undefined) window.clearTimeout(refreshTimer);
       refreshTimer = window.setTimeout(() => {
         fetchCoreData();
-      }, 200);
+      }, 1000);
     };
 
     socket.on('connect', () => {
@@ -495,87 +516,89 @@ export default function App() {
             />
           )}
 
-          {currentTab === 'master-controls' && (
-            <MasterControlsTab
-              reviewQueue={reviewQueue}
-              allIncidents={incidents}
-              agentStatuses={metrics?.agentStatuses}
-              onApprove={handleApprove}
-              onReject={handleReject}
-              onMerge={handleMerge}
-              onForceEscalate={(id, notes) => handleForceEscalate(id, notes)}
-              onOverrideAllocation={handleOverrideAllocation}
-              onPauseAgent={handlePauseAgent}
-              onResumeAgent={handleResumeAgent}
-            />
-          )}
+          <Suspense fallback={<AdminTabFallback />}>
+            {currentTab === 'master-controls' && (
+              <MasterControlsTab
+                reviewQueue={reviewQueue}
+                allIncidents={incidents}
+                agentStatuses={metrics?.agentStatuses}
+                onApprove={handleApprove}
+                onReject={handleReject}
+                onMerge={handleMerge}
+                onForceEscalate={(id, notes) => handleForceEscalate(id, notes)}
+                onOverrideAllocation={handleOverrideAllocation}
+                onPauseAgent={handlePauseAgent}
+                onResumeAgent={handleResumeAgent}
+              />
+            )}
 
-          {currentTab === 'resources' && (
-            <ResourceManagementTab
-              hospitals={hospitals}
-              policeStations={policeStations}
-              policeUnits={policeUnits}
-              fireStations={fireStations}
-              fireTrucks={fireTrucks}
-              disasterTeams={disasterTeams}
-              shelters={shelters}
-              onCreateHospital={handleCreateHospital}
-              onDeleteHospital={handleDeleteHospital}
-              onCreatePoliceStation={handleCreatePoliceStation}
-              onCreatePoliceUnit={handleCreatePoliceUnit}
-              onCreateFireStation={handleCreateFireStation}
-              onCreateFireTruck={handleCreateFireTruck}
-            />
-          )}
+            {currentTab === 'resources' && (
+              <ResourceManagementTab
+                hospitals={hospitals}
+                policeStations={policeStations}
+                policeUnits={policeUnits}
+                fireStations={fireStations}
+                fireTrucks={fireTrucks}
+                disasterTeams={disasterTeams}
+                shelters={shelters}
+                onCreateHospital={handleCreateHospital}
+                onDeleteHospital={handleDeleteHospital}
+                onCreatePoliceStation={handleCreatePoliceStation}
+                onCreatePoliceUnit={handleCreatePoliceUnit}
+                onCreateFireStation={handleCreateFireStation}
+                onCreateFireTruck={handleCreateFireTruck}
+              />
+            )}
 
-          {currentTab === 'users' && (
-            <UserManagementTab
-              users={users}
-              onCreateUser={handleCreateUser}
-              onUpdateUser={() => {}}
-              onResetPassword={handleResetPassword}
-              onForceLogout={handleForceLogout}
-              onToggleActive={handleToggleActive}
-            />
-          )}
+            {currentTab === 'users' && (
+              <UserManagementTab
+                users={users}
+                onCreateUser={handleCreateUser}
+                onUpdateUser={() => {}}
+                onResetPassword={handleResetPassword}
+                onForceLogout={handleForceLogout}
+                onToggleActive={handleToggleActive}
+              />
+            )}
 
-          {currentTab === 'audit-logs' && (
-            <AuditLogsTab
-              auditLogs={auditLogs}
-              agentLogs={agentLogs}
-              exportCsvUrl={api.getAuditExportUrl()}
-              onSearch={async (query) => {
-                const res = await api.getAuditLogs({ search: query });
-                setAuditLogs(res.logs || []);
-              }}
-              onFilterAction={async (action) => {
-                const res = await api.getAuditLogs({ action });
-                setAuditLogs(res.logs || []);
-              }}
-            />
-          )}
+            {currentTab === 'audit-logs' && (
+              <AuditLogsTab
+                auditLogs={auditLogs}
+                agentLogs={agentLogs}
+                exportCsvUrl={api.getAuditExportUrl()}
+                onSearch={async (query) => {
+                  const res = await api.getAuditLogs({ search: query });
+                  setAuditLogs(res.logs || []);
+                }}
+                onFilterAction={async (action) => {
+                  const res = await api.getAuditLogs({ action });
+                  setAuditLogs(res.logs || []);
+                }}
+              />
+            )}
 
-          {currentTab === 'reports' && (
-            <ReportsTab
-              reportData={reportData}
-              timeframe={reportTimeframe}
-              onChangeTimeframe={(tf) => {
-                setReportTimeframe(tf);
-                api.getReport(tf).then(setReportData);
-              }}
-            />
-          )}
+            {currentTab === 'reports' && (
+              <ReportsTab
+                reportData={reportData}
+                timeframe={reportTimeframe}
+                onChangeTimeframe={(tf) => {
+                  setReportTimeframe(tf);
+                  api.getReport(tf).then(setReportData);
+                }}
+              />
+            )}
 
-          {currentTab === 'broadcast' && (
-            <BroadcastTab
-              broadcasts={broadcasts}
-              onSendBroadcast={handleSendBroadcast}
-            />
-          )}
+            {currentTab === 'broadcast' && (
+              <BroadcastTab
+                broadcasts={broadcasts}
+                onSendBroadcast={handleSendBroadcast}
+              />
+            )}
 
-          {currentTab === 'system-health' && (
-            <SystemHealthTab health={health} />
-          )}
+            {currentTab === 'system-health' && (
+              <SystemHealthTab health={health} />
+            )}
+          </Suspense>
         </main>
       </div>
 

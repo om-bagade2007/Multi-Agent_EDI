@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import {
   Activity,
   Radio,
@@ -12,14 +12,35 @@ import {
   Download,
 } from 'lucide-react';
 import { buildApiUrl } from './config.js';
-import { IncidentReportForm } from './components/IncidentReportForm.js';
-import { LiveIncidentFeed } from './components/LiveIncidentFeed.js';
-import { ReviewQueueModal } from './components/ReviewQueueModal.js';
-import { HospitalBedTracker } from './components/HospitalBedTracker.js';
-import { HospitalStaffPortal } from './components/HospitalStaffPortal.js';
-import { TacticalDispatchHUD } from './components/TacticalDispatchHUD.js';
-import { DisasterCoordinationHUD } from './components/DisasterCoordinationHUD.js';
 import { LiveSimulationMap } from './components/LiveSimulationMap.js';
+
+const IncidentReportForm = lazy(() =>
+  import('./components/IncidentReportForm.js').then((m) => ({ default: m.IncidentReportForm }))
+);
+const LiveIncidentFeed = lazy(() =>
+  import('./components/LiveIncidentFeed.js').then((m) => ({ default: m.LiveIncidentFeed }))
+);
+const ReviewQueueModal = lazy(() =>
+  import('./components/ReviewQueueModal.js').then((m) => ({ default: m.ReviewQueueModal }))
+);
+const HospitalBedTracker = lazy(() =>
+  import('./components/HospitalBedTracker.js').then((m) => ({ default: m.HospitalBedTracker }))
+);
+const HospitalStaffPortal = lazy(() =>
+  import('./components/HospitalStaffPortal.js').then((m) => ({ default: m.HospitalStaffPortal }))
+);
+const TacticalDispatchHUD = lazy(() =>
+  import('./components/TacticalDispatchHUD.js').then((m) => ({ default: m.TacticalDispatchHUD }))
+);
+const DisasterCoordinationHUD = lazy(() =>
+  import('./components/DisasterCoordinationHUD.js').then((m) => ({ default: m.DisasterCoordinationHUD }))
+);
+
+const TabLoadingFallback = () => (
+  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-400">
+    Loading module...
+  </div>
+);
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<'MAP' | 'REPORT' | 'HOSPITALS' | 'STAFF' | 'TACTICAL' | 'DISASTER' | 'FEED'>('MAP');
@@ -39,8 +60,19 @@ export default function App() {
 
   useEffect(() => {
     fetchReviewCount();
-    const interval = setInterval(fetchReviewCount, 8000);
-    return () => clearInterval(interval);
+    const interval = setInterval(() => {
+      if (!document.hidden) {
+        fetchReviewCount();
+      }
+    }, 30000);
+    const onVisibilityChange = () => {
+      if (!document.hidden) fetchReviewCount();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, []);
 
   return (
@@ -208,53 +240,69 @@ export default function App() {
         )}
 
         {activeTab === 'REPORT' && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2">
-              <IncidentReportForm onReportSubmitted={() => fetchReviewCount()} />
+          <Suspense fallback={<TabLoadingFallback />}>
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              <div className="lg:col-span-2">
+                <IncidentReportForm onReportSubmitted={() => fetchReviewCount()} />
+              </div>
+              <div className="space-y-6">
+                <LiveIncidentFeed />
+              </div>
             </div>
-            <div className="space-y-6">
-              <LiveIncidentFeed />
-            </div>
-          </div>
+          </Suspense>
         )}
 
         {activeTab === 'HOSPITALS' && (
-          <div className="grid grid-cols-1 gap-6">
-            <HospitalBedTracker />
-          </div>
+          <Suspense fallback={<TabLoadingFallback />}>
+            <div className="grid grid-cols-1 gap-6">
+              <HospitalBedTracker />
+            </div>
+          </Suspense>
         )}
 
         {activeTab === 'STAFF' && (
-          <div className="grid grid-cols-1 gap-6">
-            <HospitalStaffPortal />
-          </div>
+          <Suspense fallback={<TabLoadingFallback />}>
+            <div className="grid grid-cols-1 gap-6">
+              <HospitalStaffPortal />
+            </div>
+          </Suspense>
         )}
 
         {activeTab === 'TACTICAL' && (
-          <div className="grid grid-cols-1 gap-6">
-            <TacticalDispatchHUD />
-          </div>
+          <Suspense fallback={<TabLoadingFallback />}>
+            <div className="grid grid-cols-1 gap-6">
+              <TacticalDispatchHUD />
+            </div>
+          </Suspense>
         )}
 
         {activeTab === 'DISASTER' && (
-          <div className="grid grid-cols-1 gap-6">
-            <DisasterCoordinationHUD />
-          </div>
+          <Suspense fallback={<TabLoadingFallback />}>
+            <div className="grid grid-cols-1 gap-6">
+              <DisasterCoordinationHUD />
+            </div>
+          </Suspense>
         )}
 
         {activeTab === 'FEED' && (
-          <div className="grid grid-cols-1 gap-6">
-            <LiveIncidentFeed />
-          </div>
+          <Suspense fallback={<TabLoadingFallback />}>
+            <div className="grid grid-cols-1 gap-6">
+              <LiveIncidentFeed />
+            </div>
+          </Suspense>
         )}
       </main>
 
       {/* Manual Review Queue Modal */}
-      <ReviewQueueModal
-        isOpen={isReviewOpen}
-        onClose={() => setIsReviewOpen(false)}
-        onQueueUpdated={fetchReviewCount}
-      />
+      {isReviewOpen && (
+        <Suspense fallback={null}>
+          <ReviewQueueModal
+            isOpen={isReviewOpen}
+            onClose={() => setIsReviewOpen(false)}
+            onQueueUpdated={fetchReviewCount}
+          />
+        </Suspense>
+      )}
 
       {/* Footer */}
       <footer className="border-t border-slate-800 px-6 py-4 text-center text-xs text-slate-500">

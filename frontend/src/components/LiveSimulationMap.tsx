@@ -801,8 +801,14 @@ export const LiveSimulationMap: React.FC = () => {
     if (!isPlaying || simulatedUnits.length === 0) return;
 
     const interval = setInterval(() => {
-      setSimulatedUnits((prevUnits) =>
-        prevUnits.map((unit) => {
+      setSimulatedUnits((prevUnits) => {
+        if (prevUnits.every((unit) => unit.currentProgress >= 1.0)) {
+          return prevUnits;
+        }
+        return prevUnits.map((unit) => {
+          if (unit.currentProgress >= 1.0) {
+            return unit;
+          }
           // Increment progress along route
           const stepDelta = 0.008 * speedMultiplier * unit.speedMultiplier;
           let nextProgress = unit.currentProgress + stepDelta;
@@ -827,20 +833,18 @@ export const LiveSimulationMap: React.FC = () => {
             bearing,
             status: nextStatus,
           };
-        })
-      );
+        });
+      });
     }, 100);
 
     return () => clearInterval(interval);
   }, [isPlaying, speedMultiplier, simulatedUnits.length]);
 
-  // 5. Update Vehicle Markers and Route Polylines on Leaflet Map
+  // 5A. Draw static route polylines only when simulation state or route visibility changes
   useEffect(() => {
     if (!mapRef.current || !layersRef.current) return;
 
     const layers = layersRef.current;
-
-    // Draw Route Polylines
     layers.routes.clearLayers();
     if (visibleLayers.routes) {
       simulatedUnits.forEach((unit) => {
@@ -866,6 +870,13 @@ export const LiveSimulationMap: React.FC = () => {
         layers.routes.addLayer(polyline);
       });
     }
+  }, [simState, visibleLayers.routes, simulatedUnits.length]);
+
+  // 5B. Update Animated Vehicle Markers on Leaflet Map
+  useEffect(() => {
+    if (!mapRef.current || !layersRef.current) return;
+
+    const layers = layersRef.current;
 
     // Draw Animated Vehicle Markers
     layers.units.clearLayers();
