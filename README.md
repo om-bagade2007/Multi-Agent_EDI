@@ -32,13 +32,14 @@ Multi-Agent_EDI/
 │       ├── db/                 # Dual PostgreSQL/SQLite connector, schema.sql, seed & migration
 │       ├── middleware/         # Auth, RBAC, Rate Limiting, CSRF, SSRF, Zod validation
 │       ├── scripts/            # Repository secret scanner & utility scripts
-│       ├── services/           # Dispatch, Incident lifecycle, OSRM/ORS Routing, EventBus & uploads
+│       ├── services/           # Dispatch, Incident lifecycle, OSRM/ORS Routing, Traffic Signals, EventBus & uploads
 │       ├── test-phase1..10.ts  # 10-phase automated verification suites
 │       ├── test-cloud-readiness.ts # PostgreSQL SQL translator, PMC+PCMC & concurrency tests
 │       └── server.ts           # HTTP server, Socket.IO gateway & security middleware mounts
 │
 ├── docs/                       # System Documentation & Reference Materials
 │   ├── ARCHITECTURE.md         # Multi-agent architecture specification
+│   ├── FINAL_PROJECT_REPORT.md # Comprehensive engineering & deployment final report
 │   ├── SECURITY_AUDIT_REPORT.md# OWASP Top 10 web & mobile security audit
 │   ├── SECURITY_CHECKLIST.md   # Production deployment checklist & rotation playbook
 │   └── design-mockups/         # UI prototype reference screens & mockups
@@ -142,8 +143,11 @@ flutter run
 - **Verified Pune PMC + PCMC Facility Network:** Seeded via [seedData.json](backend/src/db/seedData.json) with 8 Hospitals (Sassoon General, Manipal Kharadi, Deenanath Mangeshkar, Sahyadri Bibwewadi & Hadapsar, Bharati Vidyapeeth Katraj, Aditya Birla Memorial PCMC, Sancheti), 6 Police Stations, 5 Fire Stations (including Katraj & Kondhwa), 2 Disaster Battalions (`NDRF-BAT-05` Sudumbare & `SDRF-CO-09` Shivajinagar), and 3 Relief Shelters. The coverage boundary spans PMC + PCMC including Southern Pune / Katraj (`18.405°N` through PCMC).
 - **Dynamic Point-in-Polygon Region Validation (Zero Static Location Lists):** Any arbitrary GPS coordinate inside the `PMC + PCMC` polygon works automatically—streets or localities inside the shaded region do **not** need to be pre-registered. Conversely, any report or simulation mission outside the polygon is **strictly blocked** across the Citizen Web UI, Flutter app, `MasterCoordinatorAgent`, and API (`HTTP 400 OUT_OF_COVERAGE_AREA`), preventing dispatch outside the service boundary.
 - **Citizen Location-First Reporting & Simulation:** Both the web **Incident Report Form** and Flutter **SOS Screen** auto-detect the citizen's live device GPS on launch (preserving device GPS even when testing sample complaint presets). The [LiveSimulationMap.tsx](frontend/src/components/LiveSimulationMap.tsx) view automatically pans to active/new citizen incidents, supports **My GPS** & **Deploy: Near Me** scenario testing at the user's coordinates, and animates nearest dispatched units along OSRM road polylines.
-- **Citizen Nearest-Help ETA:** `POST /api/incidents`, `GET /api/incidents`, and `GET /api/incidents/:id` compute and return `dispatchSummary` with the nearest unit call sign, facility/station name, distance (`km`), and **estimated arrival time (`etaMinutes`)** displayed in both web and mobile citizen views.
-- **Auto-Close After Rescue Completion:** Once all dispatched units reach `ON_SCENE` (`100%` route progress) and complete on-scene rescue (~4s), [LiveSimulationMap.tsx](frontend/src/components/LiveSimulationMap.tsx) automatically resolves the incident via `POST /api/incidents/:id/resolve` (`Auto-Close ON/OFF` toggle), freeing fleet units and notifying clients over Socket.IO.
+- **Emergency-Matched 1–2 Vehicle Dispatch & Proximity-First Station Routing:** `MasterCoordinatorAgent` routes each emergency type strictly to **1–2 targeted vehicles** instead of over-allocating multi-unit convoys, while `PoliceAgent`, `HospitalAgent`, and `FireAgent` use proximity-first scoring (`dist - specialtyBonusKm`) so distant specialist units never bypass closer stations (e.g., Bibwewadi `PATROL-51` wins over Kothrud `PATROL-31` for Katraj/Kondhwa incidents).
+- **Pune OSM Traffic Signals & IST Congestion-Aware ETAs:** [trafficSignalService.ts](backend/src/services/trafficSignalService.ts) maintains Pune + PCMC signal intersections enriched via OpenStreetMap Overpass (`POST /api/simulation/traffic/sync`) with deterministic live `GREEN`/`YELLOW`/`RED` signal phases, IST (`UTC+5:30`) peak-hour traffic multipliers (`CLEAR`/`LIGHT`/`MODERATE`/`HEAVY`), siren-priority red-signal holds on the simulation map (`Signals` layer toggle), and OSRM route caching with in-flight deduplication and a `60s` failure circuit breaker.
+- **ETA-Synchronized Simulation Speed (`1x` / `2x` / `5x`), Refresh Sync & Hospital Corridors:** Vehicle speed in [LiveSimulationMap.tsx](frontend/src/components/LiveSimulationMap.tsx) scales to real `estimatedArrivalMinutes` (`1x` equals real ETA travel time, `2x`/`5x` accelerate proportionally), resumes elapsed progress across browser reloads from `dispatched_at`, draws dashed receiving-hospital corridors (`Scene → Hospital`) for dispatched ambulances, and updates Leaflet markers in place to eliminate DOM rebuild churn.
+- **Citizen Nearest-Help ETA:** `POST /api/incidents`, `GET /api/incidents`, and `GET /api/incidents/:id` compute and return `dispatchSummary` with the nearest unit call sign, facility/station name, distance (`km`), and **estimated arrival time (`etaMinutes`)** (incorporating Pune traffic & route signal delays) displayed in both web and mobile citizen views.
+- **Auto-Close After Rescue Completion:** Once all dispatched units reach `ON_SCENE` (`100%` route progress) and complete on-scene rescue (~4s scaled by simulation speed), [LiveSimulationMap.tsx](frontend/src/components/LiveSimulationMap.tsx) automatically resolves the incident via `POST /api/incidents/:id/resolve` (`Auto-Close ON/OFF` toggle, rate-limited by `simulationActionLimiter`), freeing fleet units and notifying clients over Socket.IO.
 
 ### Incident Resolution Lifecycle & Type-Aware Deduplication
 - **Type-Aware & DB-Synced Duplicate Check:** `MasterCoordinatorAgent` checks proximity (`300m` default) and time window (`30m` default) only against active (`REPORTED`/`VERIFIED`/`DISPATCHING`/`IN_PROGRESS`) incidents of the **same category**, pruning expired, resolved, rejected, or reset incidents.
@@ -176,24 +180,24 @@ flutter run
 
 ## 6. Automated Verification & Regression Testing
 
-The system includes a 10-phase regression suite (**340 tests**) plus cloud-readiness & concurrency checks:
+The system includes a 10-phase regression suite (**365 assertions**) plus **11 cloud-readiness & concurrency checks** (and **16 Flutter mobile tests**):
 
 ```bash
 # Run all 10 phase suites + cloud readiness suite:
 npm run test:all
 
 # Run individual test suites:
-npm run test:phase1    # Phase 1: Models, Monorepo Setup, Event Bus (23 tests)
-npm run test:phase2    # Phase 2: Ingestion & Master Coordinator (19 tests)
-npm run test:phase3    # Phase 3: Hospital Agent & Bed Management (24 tests)
-npm run test:phase4    # Phase 4: Police & Fire CAD Dispatch (28 tests)
-npm run test:phase5    # Phase 5: Disaster Protocol & Conflict Resolution (26 tests)
-npm run test:phase6    # Phase 6: Live Map & Vehicle Telemetry (25 tests)
-npm run test:phase7    # Phase 7: Mobile App, SOS & SMS Fallback (25 tests)
-npm run test:phase8    # Phase 8: Command Center Portal & Controls (25 tests)
-npm run test:phase9    # Phase 9: Auth, RBAC, TOTP 2FA & Token Rotation (75 tests)
-npm run test:phase10   # Phase 10: Security Hardening, SSRF, Proxies & Audit (70 tests)
-npm run test:cloud     # Cloud-Readiness: SQL Translator, Schema, PMC+PCMC & Concurrency
+npm run test:phase1    # Phase 1: Models, Monorepo Setup, Event Bus (25 checks)
+npm run test:phase2    # Phase 2: Ingestion & Master Coordinator (19 checks)
+npm run test:phase3    # Phase 3: Hospital Agent & Bed Management (24 checks)
+npm run test:phase4    # Phase 4: Police & Fire CAD Dispatch & Nearest Station (29 checks)
+npm run test:phase5    # Phase 5: Disaster Protocol & Conflict Resolution (26 checks)
+npm run test:phase6    # Phase 6: Live Map, Telemetry, Traffic & Signals (40 assertions)
+npm run test:phase7    # Phase 7: Mobile App, SOS & SMS Fallback (25 checks)
+npm run test:phase8    # Phase 8: Command Center Portal & Controls (25 checks)
+npm run test:phase9    # Phase 9: Auth, RBAC, 2FA & Token Rotation (80 checks)
+npm run test:phase10   # Phase 10: Security Hardening, SSRF, Proxies & Audit (72 checks)
+npm run test:cloud     # Cloud-Readiness: SQL Translator, Schema, PMC+PCMC & Concurrency (11 checks)
 
 # Run automated repository secret scanner:
 npm run scan:secrets   # Scans all files: 0 exposed secrets
@@ -210,6 +214,7 @@ flutter test
 
 ## 7. Detailed Documentation
 
+- [**Final Project Report**](docs/FINAL_PROJECT_REPORT.md): Executive summary, multi-agent design, database schema, security controls, verification results, and known limitations.
 - [**System Architecture Specification**](docs/ARCHITECTURE.md): Breakdown of the 5-agent autonomous protocol, finite state machines, and data schemas.
 - [**Security Audit & Penetration Testing Report**](docs/SECURITY_AUDIT_REPORT.md): OWASP Top 10 (Web) and OWASP Mobile Top 10 audit.
 - [**Production Security Checklist & Operations Runbook**](docs/SECURITY_CHECKLIST.md): Key rotation playbook, pre-deployment checklist, and incident response protocols.
