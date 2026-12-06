@@ -192,6 +192,12 @@ export const generalApiRateLimiter = new SlidingWindowRateLimiter({
   name: 'GeneralAPI',
 });
 
+export const simulationActionLimiter = new SlidingWindowRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 25,
+  name: 'SimulationActions',
+});
+
 // ----------------------------------------------------------------------------
 // CAPTCHA Bot Protection Validator
 // ----------------------------------------------------------------------------

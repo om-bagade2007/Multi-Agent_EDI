@@ -54,6 +54,7 @@ import {
   loginRateLimiter,
   passwordResetRateLimiter,
   generalApiRateLimiter,
+  simulationActionLimiter,
   verifyCaptcha,
 } from './middleware/rateLimitMiddleware.js';
 import { uploadService } from './services/uploadService.js';
@@ -417,7 +418,7 @@ export function createApp() {
   });
 
   // 5B. Resolve an incident, release assigned units, and clear active duplicate cache
-  app.post('/api/incidents/:id/resolve', optionalAuthenticateUser, async (req: Request, res: Response) => {
+  app.post('/api/incidents/:id/resolve', simulationActionLimiter.getMiddleware(), optionalAuthenticateUser, async (req: Request, res: Response) => {
     try {
       const { id } = req.params;
       const operatorId = req.user?.email || req.body?.operator || 'map-operator';
@@ -1189,7 +1190,7 @@ export function createApp() {
     }
   });
 
-  app.post('/api/simulation/traffic/sync', async (_req: Request, res: Response) => {
+  app.post('/api/simulation/traffic/sync', simulationActionLimiter.getMiddleware(), async (_req: Request, res: Response) => {
     try {
       const result = await trafficSignalService.syncOsmTrafficSignals(true);
       return res.json({
@@ -1203,7 +1204,7 @@ export function createApp() {
   });
 
   // 2. Trigger automated multi-agency test mission (respects citizen GPS location if supplied)
-  app.post('/api/simulation/trigger-mission', async (req: Request, res: Response) => {
+  app.post('/api/simulation/trigger-mission', simulationActionLimiter.getMiddleware(), async (req: Request, res: Response) => {
     try {
       const { scenario, location } = req.body;
       const customLat = Number(location?.latitude);
@@ -1314,7 +1315,7 @@ export function createApp() {
   });
 
   // 3. Reset vehicle states, active missions, and duplicate-window coordinator memory
-  app.post('/api/simulation/reset', async (_req: Request, res: Response) => {
+  app.post('/api/simulation/reset', simulationActionLimiter.getMiddleware(), async (_req: Request, res: Response) => {
     try {
       await Promise.all([
         db.run("UPDATE ambulances SET status = 'AVAILABLE', assigned_incident_id = NULL"),

@@ -27,6 +27,9 @@ export interface RoadRouteResult {
 
 const ROUTE_CACHE_MAX = 500;
 const routeCache = new Map<string, RoadRouteResult>();
+const inFlightRoutes = new Map<string, Promise<RoadRouteResult | null>>();
+let osrmConsecutiveFailures = 0;
+let osrmBackoffUntilMs = 0;
 
 function makeCacheKey(startLat: number, startLng: number, endLat: number, endLng: number): string {
   return `${startLat.toFixed(5)},${startLng.toFixed(5)}->${endLat.toFixed(5)},${endLng.toFixed(5)}`;
@@ -247,18 +250,37 @@ class RoutingService {
 
     if (provider !== 'haversine_simulated') {
       try {
-        if (provider === 'ors') {
-          const orsResult = await fetchOrsRoute(startLat, startLng, endLat, endLng, vehicleType);
-          if (orsResult) {
-            setCachedRoute(cacheKey, orsResult);
-            return applyTrafficAndSignals(orsResult, vehicleType);
-          }
+        let externalPromise = inFlightRoutes.get(cacheKey);
+        if (!externalPromise) {
+          externalPromise = (async () => {
+            if (provider === 'ors') {
+              const orsResult = await fetchOrsRoute(startLat, startLng, endLat, endLng, vehicleType);
+              if (orsResult) return orsResult;
+            }
+            if (Date.now() < osrmBackoffUntilMs) {
+              return null;
+            }
+            const osrmResult = await fetchOsrmRoute(startLat, startLng, endLat, endLng, vehicleType);
+            if (osrmResult) {
+              osrmConsecutiveFailures = 0;
+              osrmBackoffUntilMs = 0;
+              return osrmResult;
+            }
+            osrmConsecutiveFailures++;
+            if (osrmConsecutiveFailures >= 2) {
+              osrmBackoffUntilMs = Date.now() + 60_000;
+            }
+            return null;
+          })().finally(() => {
+            inFlightRoutes.delete(cacheKey);
+          });
+          inFlightRoutes.set(cacheKey, externalPromise);
         }
 
-        const osrmResult = await fetchOsrmRoute(startLat, startLng, endLat, endLng, vehicleType);
-        if (osrmResult) {
-          setCachedRoute(cacheKey, osrmResult);
-          return applyTrafficAndSignals(osrmResult, vehicleType);
+        const externalResult = await externalPromise;
+        if (externalResult) {
+          setCachedRoute(cacheKey, externalResult);
+          return applyTrafficAndSignals(externalResult, vehicleType);
         }
       } catch (err: any) {
         console.warn(`[RoutingService] Road route lookup failed, using fallback waypoints: ${err?.message || err}`);

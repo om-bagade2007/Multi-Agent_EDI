@@ -65,6 +65,8 @@ interface SimulatedUnit {
   kind: 'AMBULANCE' | 'POLICE_UNIT' | 'FIRE_TRUCK' | 'DISASTER_TEAM';
   incidentId: string;
   incidentTracking: string;
+  incidentLat: number;
+  incidentLng: number;
   waypoints: { lat: number; lng: number }[];
   currentProgress: number; // 0 to 1
   currentLat: number;
@@ -72,6 +74,8 @@ interface SimulatedUnit {
   bearing: number;
   status: 'DISPATCHED' | 'EN_ROUTE' | 'ON_SCENE' | 'TRANSPORTING' | 'RETURNING';
   destinationName?: string;
+  destinationHospitalLat?: number;
+  destinationHospitalLng?: number;
   speedMultiplier: number;
   estimatedArrivalMinutes: number;
   distanceKm: number;
@@ -161,6 +165,8 @@ export const LiveSimulationMap: React.FC = () => {
   const [speedMultiplier, setSpeedMultiplier] = useState<number>(1);
   const [signalClockMs, setSignalClockMs] = useState<number>(() => Date.now());
   const trafficSignalsRef = useRef<TrafficSignalNode[]>([]);
+  const signalMarkersRef = useRef<Map<string, { marker: L.Marker; lastPhase: string; lastTooltip: string }>>(new Map());
+  const unitMarkersRef = useRef<Map<string, { marker: L.Marker; lastIconKey: string; lastTooltip: string }>>(new Map());
   const [selectedIncident, setSelectedIncident] = useState<any | null>(null);
   const [isTimelineOpen, setIsTimelineOpen] = useState<boolean>(true);
   const [simState, setSimState] = useState<SimulationState | null>(null);
@@ -334,7 +340,7 @@ export const LiveSimulationMap: React.FC = () => {
         prev && !data.incidents?.some((inc: any) => inc.id === prev.id) ? null : prev
       );
       setBackendError(null);
-      extractUnitsFromMissions(data.activeMissions || []);
+      extractUnitsFromMissions(data.activeMissions || [], data.hospitals || []);
       if (!didInitialAutoFocusRef.current && mapRef.current && Array.isArray(data.incidents) && data.incidents.length > 0) {
         const latestInc = data.incidents[0];
         if (latestInc?.location?.latitude && latestInc?.location?.longitude) {
@@ -351,7 +357,7 @@ export const LiveSimulationMap: React.FC = () => {
   };
 
   // Transform active missions into moving simulated units (preserving ongoing route progress)
-  const extractUnitsFromMissions = (missions: any[]) => {
+  const extractUnitsFromMissions = (missions: any[], hospitalsList: any[] = []) => {
     const pendingRoadEnrichments: Array<{
       key: string;
       startLat: number;
@@ -408,6 +414,26 @@ export const LiveSimulationMap: React.FC = () => {
       );
       const allocEta = Number(alloc?.estimated_arrival_minutes ?? alloc?.estimatedArrivalMinutes);
       const allocDist = Number(alloc?.distance_km ?? alloc?.distanceKm);
+      const etaMinutes = Number.isFinite(allocEta) && allocEta > 0 ? allocEta : fallbackMetrics.etaMinutes;
+
+      // Resume live mid-route progress on browser refresh / multi-device views using server dispatched_at timestamp
+      let initialProgress = 0;
+      const dispatchIso = alloc?.dispatched_at || alloc?.dispatchedAt || inc.createdAt;
+      const dispatchMs = dispatchIso ? new Date(dispatchIso).getTime() : NaN;
+      if (Number.isFinite(dispatchMs)) {
+        const elapsedSec = (Date.now() - dispatchMs) / 1000;
+        const totalDurationSec = Math.max(30, etaMinutes * 60);
+        if (elapsedSec > 2 && elapsedSec < 3600) {
+          initialProgress = Math.min(0.95, Math.max(0, elapsedSec / totalDurationSec));
+        }
+      }
+      const initPos = interpolatePosition(rawCoords, initialProgress);
+
+      const destHospitalId = alloc?.destination_hospital_id || alloc?.destinationHospitalId;
+      const destHospital =
+        destHospitalId && Array.isArray(hospitalsList)
+          ? hospitalsList.find((h: any) => h.id === destHospitalId)
+          : undefined;
 
       draftUnits.push({
         id,
@@ -415,18 +441,19 @@ export const LiveSimulationMap: React.FC = () => {
         kind,
         incidentId: inc.id,
         incidentTracking: inc.trackingNumber,
+        incidentLat: Number(inc.location.latitude),
+        incidentLng: Number(inc.location.longitude),
         waypoints: rawCoords,
-        currentProgress: 0,
-        currentLat: rawCoords[0].lat,
-        currentLng: rawCoords[0].lng,
-        bearing:
-          rawCoords.length > 1
-            ? calculateBearing(rawCoords[0].lat, rawCoords[0].lng, rawCoords[1].lat, rawCoords[1].lng)
-            : 0,
+        currentProgress: initialProgress,
+        currentLat: initPos.lat,
+        currentLng: initPos.lng,
+        bearing: initPos.bearing,
         status: 'EN_ROUTE',
+        destinationName: destHospital?.name,
+        destinationHospitalLat: destHospital?.location?.latitude,
+        destinationHospitalLng: destHospital?.location?.longitude,
         speedMultiplier,
-        estimatedArrivalMinutes:
-          Number.isFinite(allocEta) && allocEta > 0 ? allocEta : fallbackMetrics.etaMinutes,
+        estimatedArrivalMinutes: etaMinutes,
         distanceKm:
           Number.isFinite(allocDist) && allocDist > 0 ? allocDist : fallbackMetrics.distanceKm,
       });
@@ -967,8 +994,21 @@ export const LiveSimulationMap: React.FC = () => {
   useEffect(() => {
     if (!mapRef.current || !layersRef.current) return;
     const signalLayer = layersRef.current.signals;
-    signalLayer.clearLayers();
-    if (!visibleLayers.signals || !simState?.trafficSignals?.length) return;
+    const markers = signalMarkersRef.current;
+
+    if (!visibleLayers.signals || !simState?.trafficSignals?.length) {
+      signalLayer.clearLayers();
+      markers.clear();
+      return;
+    }
+
+    const activeIds = new Set(simState.trafficSignals.map((s) => s.id));
+    for (const [id, entry] of markers.entries()) {
+      if (!activeIds.has(id)) {
+        signalLayer.removeLayer(entry.marker);
+        markers.delete(id);
+      }
+    }
 
     simState.trafficSignals.forEach((sig) => {
       const state = getClientSignalState(sig, signalClockMs);
@@ -978,20 +1018,37 @@ export const LiveSimulationMap: React.FC = () => {
           : state.phase === 'YELLOW'
           ? '#FACC15'
           : '#EF4444';
+      const tooltipHtml = `<strong>🚦 ${sig.name}</strong><br/>Phase: <strong style="color:${color}">${state.phase}</strong> (${state.secondsRemaining}s)<br/>Cycle: ${sig.cycleSeconds}s`;
 
-      const sigIcon = L.divIcon({
-        className: 'custom-traffic-signal-pin',
-        html: `<div style="width:12px;height:12px;border-radius:50%;background:${color};border:2px solid #0F172A;box-shadow:0 0 8px ${color};transform:translate(-50%,-50%);"></div>`,
-        iconSize: [0, 0],
-        iconAnchor: [0, 0],
-      });
-
-      const marker = L.marker([sig.latitude, sig.longitude], { icon: sigIcon });
-      marker.bindTooltip(
-        `<strong>🚦 ${sig.name}</strong><br/>Phase: <strong style="color:${color}">${state.phase}</strong> (${state.secondsRemaining}s)<br/>Cycle: ${sig.cycleSeconds}s`,
-        { direction: 'top', offset: [0, -6] }
-      );
-      signalLayer.addLayer(marker);
+      const existing = markers.get(sig.id);
+      if (!existing) {
+        const sigIcon = L.divIcon({
+          className: 'custom-traffic-signal-pin',
+          html: `<div style="width:12px;height:12px;border-radius:50%;background:${color};border:2px solid #0F172A;box-shadow:0 0 8px ${color};transform:translate(-50%,-50%);"></div>`,
+          iconSize: [0, 0],
+          iconAnchor: [0, 0],
+        });
+        const marker = L.marker([sig.latitude, sig.longitude], { icon: sigIcon });
+        marker.bindTooltip(tooltipHtml, { direction: 'top', offset: [0, -6] });
+        signalLayer.addLayer(marker);
+        markers.set(sig.id, { marker, lastPhase: state.phase, lastTooltip: tooltipHtml });
+      } else {
+        if (existing.lastPhase !== state.phase) {
+          existing.lastPhase = state.phase;
+          existing.marker.setIcon(
+            L.divIcon({
+              className: 'custom-traffic-signal-pin',
+              html: `<div style="width:12px;height:12px;border-radius:50%;background:${color};border:2px solid #0F172A;box-shadow:0 0 8px ${color};transform:translate(-50%,-50%);"></div>`,
+              iconSize: [0, 0],
+              iconAnchor: [0, 0],
+            })
+          );
+        }
+        if (existing.lastTooltip !== tooltipHtml) {
+          existing.lastTooltip = tooltipHtml;
+          existing.marker.setTooltipContent(tooltipHtml);
+        }
+      }
     });
   }, [simState?.trafficSignals, visibleLayers.signals, signalClockMs]);
 
@@ -1171,43 +1228,93 @@ export const LiveSimulationMap: React.FC = () => {
         });
 
         layers.routes.addLayer(polyline);
+
+        if (
+          unit.kind === 'AMBULANCE' &&
+          Number.isFinite(unit.destinationHospitalLat) &&
+          Number.isFinite(unit.destinationHospitalLng) &&
+          unit.destinationName
+        ) {
+          const hospitalCorridor = L.polyline(
+            [
+              [unit.incidentLat, unit.incidentLng],
+              [unit.destinationHospitalLat as number, unit.destinationHospitalLng as number],
+            ],
+            {
+              color: '#06B6D4',
+              weight: 2.5,
+              opacity: 0.55,
+              dashArray: '6, 8',
+            }
+          );
+          hospitalCorridor.bindTooltip(`🏥 Receiving Corridor → ${unit.destinationName}`);
+          layers.routes.addLayer(hospitalCorridor);
+        }
       });
     }
   }, [simState, visibleLayers.routes, simulatedUnits.length]);
 
-  // 5B. Update Animated Vehicle Markers on Leaflet Map
+  // 5B. Update Animated Vehicle Markers on Leaflet Map (in-place updates avoid 10Hz DOM rebuilds)
   useEffect(() => {
     if (!mapRef.current || !layersRef.current) return;
 
-    const layers = layersRef.current;
+    const unitLayer = layersRef.current.units;
+    const markers = unitMarkersRef.current;
 
-    // Draw Animated Vehicle Markers
-    layers.units.clearLayers();
-    if (visibleLayers.units) {
-      simulatedUnits.forEach((unit) => {
-        const iconSymbol =
-          unit.kind === 'AMBULANCE'
-            ? '🚑'
-            : unit.kind === 'POLICE_UNIT'
-            ? '🚓'
-            : unit.kind === 'FIRE_TRUCK'
-            ? '🚒'
-            : '🛡️';
+    if (!visibleLayers.units) {
+      unitLayer.clearLayers();
+      markers.clear();
+      return;
+    }
 
-        const unitBg =
-          unit.kind === 'AMBULANCE'
-            ? '#EF4444'
-            : unit.kind === 'POLICE_UNIT'
-            ? '#2563EB'
-            : unit.kind === 'FIRE_TRUCK'
-            ? '#DC2626'
-            : '#059669';
+    const activeUnitKeys = new Set(simulatedUnits.map((u) => `${u.incidentId}:${u.id}`));
+    for (const [key, entry] of markers.entries()) {
+      if (!activeUnitKeys.has(key)) {
+        unitLayer.removeLayer(entry.marker);
+        markers.delete(key);
+      }
+    }
 
-        const vehicleIcon = L.divIcon({
+    simulatedUnits.forEach((unit) => {
+      const unitKey = `${unit.incidentId}:${unit.id}`;
+      const iconSymbol =
+        unit.kind === 'AMBULANCE'
+          ? '🚑'
+          : unit.kind === 'POLICE_UNIT'
+          ? '🚓'
+          : unit.kind === 'FIRE_TRUCK'
+          ? '🚒'
+          : '🛡️';
+
+      const unitBg =
+        unit.kind === 'AMBULANCE'
+          ? '#EF4444'
+          : unit.kind === 'POLICE_UNIT'
+          ? '#2563EB'
+          : unit.kind === 'FIRE_TRUCK'
+          ? '#DC2626'
+          : '#059669';
+
+      const roundedBearing = Math.round(unit.bearing / 8) * 8;
+      const iconKey = `${unit.kind}:${roundedBearing}:${unit.holdingAtSignal ? 'HOLD' : 'MOVE'}`;
+      const etaText =
+        unit.currentProgress >= 1.0
+          ? 'Arrived on scene'
+          : `${formatRemainingEta(unit, speedMultiplier)} (${speedMultiplier}x · Est. ${unit.estimatedArrivalMinutes}m @ 1x)`;
+      const signalHoldLine = unit.holdingAtSignal
+        ? `<br/><span style="color:#FACC15;">🚦 Siren Hold: ${unit.holdingAtSignal}</span>`
+        : '';
+      const destHospitalLine = unit.destinationName
+        ? `<br/><span style="color:#67E8F9;">🏥 → ${unit.destinationName}</span>`
+        : '';
+      const tooltipHtml = `<strong>${unit.callSign}</strong> (${unit.kind})<br/>Status: <strong>${unit.status}</strong> · ${Math.round(unit.currentProgress * 100)}%<br/>ETA: <strong>${etaText}</strong>${destHospitalLine}${signalHoldLine}<br/>Heading: ${unit.bearing.toFixed(0)}°`;
+
+      const createVehicleIcon = () =>
+        L.divIcon({
           className: 'custom-vehicle-marker',
           html: `
             <div style="
-              transform: rotate(${unit.bearing}deg);
+              transform: rotate(${roundedBearing}deg);
               transition: transform 0.2s ease;
               width: 32px;
               height: 32px;
@@ -1220,7 +1327,7 @@ export const LiveSimulationMap: React.FC = () => {
                 width: 28px;
                 height: 28px;
                 border-radius: 50%;
-                border: 2px solid #FFFFFF;
+                border: 2px solid ${unit.holdingAtSignal ? '#FACC15' : '#FFFFFF'};
                 display: flex;
                 align-items: center;
                 justify-content: center;
@@ -1235,23 +1342,25 @@ export const LiveSimulationMap: React.FC = () => {
           iconAnchor: [16, 16],
         });
 
-        const marker = L.marker([unit.currentLat, unit.currentLng], { icon: vehicleIcon });
-        const etaText =
-          unit.currentProgress >= 1.0
-            ? 'Arrived on scene'
-            : `${formatRemainingEta(unit, speedMultiplier)} (${speedMultiplier}x · Est. ${unit.estimatedArrivalMinutes}m @ 1x)`;
-        const signalHoldLine = unit.holdingAtSignal
-          ? `<br/><span style="color:#FACC15;">🚦 Siren Hold: ${unit.holdingAtSignal}</span>`
-          : '';
-        marker.bindTooltip(
-          `<strong>${unit.callSign}</strong> (${unit.kind})<br/>Status: <strong>${unit.status}</strong> · ${Math.round(unit.currentProgress * 100)}%<br/>ETA: <strong>${etaText}</strong>${signalHoldLine}<br/>Heading: ${unit.bearing.toFixed(0)}°`,
-          { direction: 'top', offset: [0, -12] }
-        );
-
-        layers.units.addLayer(marker);
-      });
-    }
-  }, [simulatedUnits, visibleLayers, speedMultiplier]);
+      const existing = markers.get(unitKey);
+      if (!existing) {
+        const marker = L.marker([unit.currentLat, unit.currentLng], { icon: createVehicleIcon() });
+        marker.bindTooltip(tooltipHtml, { direction: 'top', offset: [0, -12] });
+        unitLayer.addLayer(marker);
+        markers.set(unitKey, { marker, lastIconKey: iconKey, lastTooltip: tooltipHtml });
+      } else {
+        existing.marker.setLatLng([unit.currentLat, unit.currentLng]);
+        if (existing.lastIconKey !== iconKey) {
+          existing.lastIconKey = iconKey;
+          existing.marker.setIcon(createVehicleIcon());
+        }
+        if (existing.lastTooltip !== tooltipHtml) {
+          existing.lastTooltip = tooltipHtml;
+          existing.marker.setTooltipContent(tooltipHtml);
+        }
+      }
+    });
+  }, [simulatedUnits, visibleLayers.units, speedMultiplier]);
 
   // Trigger test crisis on demand (uses citizen device GPS when available & toggled on)
   const handleTriggerScenario = async (scenario: string) => {
@@ -1747,6 +1856,11 @@ export const LiveSimulationMap: React.FC = () => {
                           <div className="text-[10px] text-slate-400">
                             {unit.kind} · {unit.waypoints.length > 3 ? 'OSRM Road' : 'Direct'} · {unit.distanceKm.toFixed(1)} km · Est {unit.estimatedArrivalMinutes}m
                           </div>
+                          {unit.destinationName && (
+                            <div className="text-[10px] text-cyan-400">
+                              🏥 Receiving: {unit.destinationName}
+                            </div>
+                          )}
                           {unit.holdingAtSignal && (
                             <div className="text-[10px] text-amber-400 font-semibold">
                               🚦 Siren Hold: {unit.holdingAtSignal}
