@@ -68,6 +68,7 @@ export function UserManagementTab({
   const [editPhone, setEditPhone] = useState('');
   const [editRole, setEditRole] = useState('CITIZEN');
   const [editOrgId, setEditOrgId] = useState('');
+  const [editOriginalRole, setEditOriginalRole] = useState('CITIZEN');
   const [editIsActive, setEditIsActive] = useState(true);
 
   const pendingCount = useMemo(
@@ -80,6 +81,11 @@ export function UserManagementTab({
 
   const adminCount = useMemo(
     () => users.filter((u) => u.role === 'ADMIN' || u.role === 'MASTER_ADMIN').length,
+    [users],
+  );
+
+  const masterAdminCount = useMemo(
+    () => users.filter((u) => u.role === 'MASTER_ADMIN').length,
     [users],
   );
 
@@ -130,6 +136,7 @@ export function UserManagementTab({
     setEditFullName(u.fullName || '');
     setEditPhone(u.phone || '');
     setEditRole(u.role || 'CITIZEN');
+    setEditOriginalRole(u.role || 'CITIZEN');
     setEditOrgId(u.organizationId || '');
     setEditIsActive(Boolean(u.isActive));
     setShowEditModal(true);
@@ -219,7 +226,7 @@ export function UserManagementTab({
               {isMasterAdmin && (
                 <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
                   <Crown className="w-3 h-3" />
-                  <span>Master Admin Authority</span>
+                  <span>Master Admin Authority ({masterAdminCount}/5)</span>
                 </span>
               )}
               {pendingCount > 0 && (
@@ -532,7 +539,11 @@ export function UserManagementTab({
                     <option value="FIRE_OPERATOR">FIRE_OPERATOR</option>
                     <option value="DISASTER_COORDINATOR">DISASTER_COORDINATOR</option>
                     {isMasterAdmin && <option value="ADMIN">ADMIN (Admin Access)</option>}
-                    {isMasterAdmin && <option value="MASTER_ADMIN">MASTER_ADMIN</option>}
+                    {isMasterAdmin && (
+                      <option value="MASTER_ADMIN" disabled={masterAdminCount >= 5}>
+                        {masterAdminCount >= 5 ? 'MASTER_ADMIN (5/5 Max)' : `MASTER_ADMIN (${masterAdminCount}/5)`}
+                      </option>
+                    )}
                   </select>
                 </div>
 
@@ -614,7 +625,16 @@ export function UserManagementTab({
                     <option value="FIRE_OPERATOR">FIRE_OPERATOR</option>
                     <option value="DISASTER_COORDINATOR">DISASTER_COORDINATOR</option>
                     {isMasterAdmin && <option value="ADMIN">ADMIN (Admin Access)</option>}
-                    {isMasterAdmin && <option value="MASTER_ADMIN">MASTER_ADMIN</option>}
+                    {isMasterAdmin && (
+                      <option
+                        value="MASTER_ADMIN"
+                        disabled={masterAdminCount >= 5 && editOriginalRole !== 'MASTER_ADMIN'}
+                      >
+                        {masterAdminCount >= 5 && editOriginalRole !== 'MASTER_ADMIN'
+                          ? 'MASTER_ADMIN (5/5 Max)'
+                          : `MASTER_ADMIN (${masterAdminCount}/5)`}
+                      </option>
+                    )}
                   </select>
                 </div>
 

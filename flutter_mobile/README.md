@@ -8,33 +8,20 @@ This Flutter client is a citizens-only login and complaint-reporting mobile app 
 - Android Studio with Android SDK for Android builds, or Xcode on macOS for iOS builds
 - The MARCO backend running and reachable from the device
 
-## Run against Live Cloud or Android Emulator
+## Cloud Backend & Registration
 
-By default, the Flutter app connects to the live Render backend (`https://aegis-backend-s1fu.onrender.com`). You can switch between **Live Cloud (Render)**, **Emulator (10.0.2.2)**, and **USB (127.0.0.1)** anytime from the **Server** button on the Login screen or in the **Account** tab.
+The Flutter app connects exclusively to the live Render cloud backend (`https://aegis-backend-s1fu.onrender.com`) backed by Neon PostgreSQL—no server selection or manual URL configuration is required.
 
-To run against a local backend on an Android emulator from the repository root:
+- **Citizen Sign-In & Registration:** Switch between **Sign In** and **Register** on the portal screen to create a citizen account (`POST /api/auth/register`). Newly registered citizens can submit SOS complaints right away while Admin Portal operators verify citizen profiles (`Verified Citizen` / `Pending Verification`).
+- **Live Device GPS & Nearest Help ETA:** Automatically detects device GPS on startup, preserves live GPS even when loading quick complaint presets, and displays **Nearest Help ETA (`~X min · Y km`)** right after submitting an SOS/complaint and inside **My Complaints**.
+
+To run the app from source:
 
 ```powershell
 Set-Location flutter_mobile
 flutter pub get
-flutter run --dart-define=API_BASE_URL=http://10.0.2.2:5000
+flutter run
 ```
-
-`10.0.2.2` maps to the host computer from the Android emulator. You can change and test the backend URL directly from the **Server** button on the Login screen or in the **Account** tab after signing in.
-
-Start the backend from a second terminal at the repository root:
-
-```powershell
-npm run dev:backend
-```
-
-For a USB-connected physical Android device, forward the backend port from another terminal:
-
-```powershell
-adb reverse tcp:5000 tcp:5000
-```
-
-Set the server URL in the app to `http://127.0.0.1:5000` and tap **Save and test connection**. Alternatively, when both devices are on the same Wi-Fi, set the URL to your computer's Wi-Fi IPv4 address (for example `http://192.168.1.20:5000`).
 
 ## Sample citizen account
 

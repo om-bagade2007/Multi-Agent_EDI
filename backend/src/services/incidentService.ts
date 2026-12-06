@@ -8,6 +8,7 @@ import {
   IncidentCreatedPayload,
   SeverityRating,
   IncidentType,
+  calculateHaversineDistanceKm,
 } from '@emergency/shared';
 import { MasterCoordinatorAgent } from '@emergency/agents';
 import { disasterService } from './disasterService.js';
@@ -326,6 +327,179 @@ export class IncidentService {
   }
 
   /**
+   * Waits briefly for autonomous agents (Hospital/Police/Fire/Disaster) to persist
+   * initial dispatch allocations after an incident is verified.
+   */
+  public async waitForInitialAllocations(incidentId: string, maxWaitMs = 450): Promise<any[]> {
+    const started = Date.now();
+    while (Date.now() - started < maxWaitMs) {
+      const rows = await db.query('SELECT * FROM allocations WHERE incident_id = ? ORDER BY estimated_arrival_minutes ASC, dispatched_at ASC', [
+        incidentId,
+      ]);
+      if (rows.length > 0) return rows;
+      await new Promise((resolve) => setTimeout(resolve, 90));
+    }
+    return db.query('SELECT * FROM allocations WHERE incident_id = ? ORDER BY estimated_arrival_minutes ASC, dispatched_at ASC', [
+      incidentId,
+    ]);
+  }
+
+  /**
+   * Enriches allocations with readable call signs / station names and computes
+   * nearest-unit ETA summary for citizen feedback and tracking.
+   */
+  public async enrichAllocationsAndEta(
+    incident: Incident,
+    allocations: any[]
+  ): Promise<{ allocations: any[]; dispatchSummary: any }> {
+    const resolvedStatus = ['RESOLVED', 'REJECTED', 'DUPLICATE'].includes(incident.status);
+
+    const enriched = await Promise.all(
+      allocations.map(async (alloc) => {
+        const kind = alloc.resource_kind || '';
+        const resourceId = alloc.resource_id || '';
+        let callSign = resourceId;
+        let stationName = '';
+
+        if (kind === 'AMBULANCE') {
+          const unit = await db.queryOne<{ call_sign: string; name?: string }>(
+            'SELECT a.call_sign, h.name FROM ambulances a LEFT JOIN hospitals h ON a.hospital_id = h.id WHERE a.id = ?',
+            [resourceId]
+          );
+          if (unit) {
+            callSign = unit.call_sign || resourceId;
+            stationName = unit.name || '';
+          }
+        } else if (kind === 'POLICE_UNIT') {
+          const unit = await db.queryOne<{ call_sign: string; name?: string }>(
+            'SELECT p.call_sign, s.name FROM police_units p LEFT JOIN police_stations s ON p.station_id = s.id WHERE p.id = ?',
+            [resourceId]
+          );
+          if (unit) {
+            callSign = unit.call_sign || resourceId;
+            stationName = unit.name || '';
+          }
+        } else if (kind === 'FIRE_TRUCK') {
+          const unit = await db.queryOne<{ call_sign: string; name?: string }>(
+            'SELECT f.call_sign, s.name FROM fire_trucks f LEFT JOIN fire_stations s ON f.station_id = s.id WHERE f.id = ?',
+            [resourceId]
+          );
+          if (unit) {
+            callSign = unit.call_sign || resourceId;
+            stationName = unit.name || '';
+          }
+        } else if (kind === 'DISASTER_TEAM') {
+          const team = await db.queryOne<{ team_code: string; name?: string }>(
+            'SELECT team_code, name FROM disaster_teams WHERE id = ?',
+            [resourceId]
+          );
+          if (team) {
+            callSign = team.team_code || resourceId;
+            stationName = team.name || '';
+          }
+        }
+
+        return {
+          ...alloc,
+          call_sign: callSign,
+          station_name: stationName,
+          estimatedArrivalMinutes: Number(alloc.estimated_arrival_minutes || 0),
+          distanceKm: Number(alloc.distance_km || 0),
+        };
+      })
+    );
+
+    const activeUnits = enriched.filter((a) => !['CANCELLED', 'FAILED'].includes(a.status));
+    if (activeUnits.length > 0) {
+      const sorted = [...activeUnits].sort(
+        (a, b) => Number(a.estimated_arrival_minutes || 999) - Number(b.estimated_arrival_minutes || 999)
+      );
+      const fastest = sorted[0];
+      const etaMinutes = Math.max(1, Number(fastest.estimated_arrival_minutes || 2));
+      const distanceKm = Number(Number(fastest.distance_km || 0).toFixed(2));
+      return {
+        allocations: enriched,
+        dispatchSummary: {
+          nearestUnit: fastest.call_sign || fastest.resource_kind,
+          nearestKind: fastest.resource_kind,
+          stationName: fastest.station_name || '',
+          etaMinutes,
+          distanceKm,
+          totalUnitsDispatched: activeUnits.length,
+          isEstimated: false,
+          units: sorted.map((u) => ({
+            id: u.id,
+            kind: u.resource_kind,
+            callSign: u.call_sign,
+            stationName: u.station_name,
+            etaMinutes: Math.max(1, Number(u.estimated_arrival_minutes || 2)),
+            distanceKm: Number(Number(u.distance_km || 0).toFixed(2)),
+            status: u.status,
+          })),
+        },
+      };
+    }
+
+    if (resolvedStatus) {
+      return { allocations: enriched, dispatchSummary: null };
+    }
+
+    // Fallback: compute instant nearest available help estimate from nearby stations/units
+    const [ambulances, policeUnits, fireTrucks] = await Promise.all([
+      db.query<{ id: string; call_sign: string; latitude: number; longitude: number; name?: string }>(
+        "SELECT a.id, a.call_sign, a.latitude, a.longitude, h.name FROM ambulances a LEFT JOIN hospitals h ON a.hospital_id = h.id WHERE a.status = 'AVAILABLE'"
+      ),
+      db.query<{ id: string; call_sign: string; latitude: number; longitude: number; name?: string }>(
+        "SELECT p.id, p.call_sign, p.latitude, p.longitude, s.name FROM police_units p LEFT JOIN police_stations s ON p.station_id = s.id WHERE p.status = 'AVAILABLE'"
+      ),
+      db.query<{ id: string; call_sign: string; latitude: number; longitude: number; name?: string }>(
+        "SELECT f.id, f.call_sign, f.latitude, f.longitude, s.name FROM fire_trucks f LEFT JOIN fire_stations s ON f.station_id = s.id WHERE f.status = 'AVAILABLE'"
+      ),
+    ]);
+
+    const candidates = [
+      ...ambulances.map((u) => ({ ...u, kind: 'AMBULANCE' })),
+      ...policeUnits.map((u) => ({ ...u, kind: 'POLICE_UNIT' })),
+      ...fireTrucks.map((u) => ({ ...u, kind: 'FIRE_TRUCK' })),
+    ];
+
+    let best: { callSign: string; kind: string; stationName: string; distanceKm: number; etaMinutes: number } | null = null;
+    for (const c of candidates) {
+      const distKm = calculateHaversineDistanceKm(
+        incident.location.latitude,
+        incident.location.longitude,
+        Number(c.latitude),
+        Number(c.longitude)
+      );
+      if (!best || distKm < best.distanceKm) {
+        best = {
+          callSign: c.call_sign,
+          kind: c.kind,
+          stationName: c.name || '',
+          distanceKm: Number(distKm.toFixed(2)),
+          etaMinutes: Math.max(2, Math.round((distKm / 30) * 60)),
+        };
+      }
+    }
+
+    return {
+      allocations: enriched,
+      dispatchSummary: best
+        ? {
+            nearestUnit: best.callSign,
+            nearestKind: best.kind,
+            stationName: best.stationName,
+            etaMinutes: best.etaMinutes,
+            distanceKm: best.distanceKm,
+            totalUnitsDispatched: 0,
+            isEstimated: true,
+            units: [],
+          }
+        : null,
+    };
+  }
+
+  /**
    * Retrieves incidents (with optional status or citizen reporter filters)
    */
   public async getIncidents(filters?: {
@@ -333,7 +507,7 @@ export class IncidentService {
     limit?: number;
     reporterUserId?: string;
     reporterPhone?: string;
-  }): Promise<Incident[]> {
+  }): Promise<any[]> {
     let sql = 'SELECT * FROM incidents';
     const conditions: string[] = [];
     const params: any[] = [];
@@ -362,7 +536,35 @@ export class IncidentService {
     params.push(filters?.limit || 50);
 
     const rows = await db.query(sql, params);
-    return rows.map((r) => this.mapRowToIncident(r));
+    const incidents = rows.map((r) => this.mapRowToIncident(r));
+    if (incidents.length === 0) return [];
+
+    const placeholders = incidents.map(() => '?').join(',');
+    const allocRows = await db.query(
+      `SELECT * FROM allocations WHERE incident_id IN (${placeholders}) ORDER BY estimated_arrival_minutes ASC, dispatched_at ASC`,
+      incidents.map((i) => i.id)
+    );
+    const allocMap = new Map<string, any[]>();
+    for (const row of allocRows) {
+      const list = allocMap.get(row.incident_id) || [];
+      list.push(row);
+      allocMap.set(row.incident_id, list);
+    }
+
+    return Promise.all(
+      incidents.map(async (inc) => {
+        const incAllocs = allocMap.get(inc.id) || [];
+        if (incAllocs.length === 0 && ['RESOLVED', 'REJECTED', 'DUPLICATE'].includes(inc.status)) {
+          return inc;
+        }
+        const { allocations: enrichedAllocs, dispatchSummary } = await this.enrichAllocationsAndEta(inc, incAllocs);
+        return {
+          ...inc,
+          allocations: enrichedAllocs,
+          dispatchSummary,
+        };
+      })
+    );
   }
 
   /**
@@ -376,19 +578,25 @@ export class IncidentService {
   /**
    * Retrieves single incident with allocations and agent logs
    */
-  public async getIncidentById(id: string): Promise<{ incident: Incident | null; allocations: any[]; logs: any[] }> {
+  public async getIncidentById(
+    id: string
+  ): Promise<{ incident: Incident | null; allocations: any[]; logs: any[]; dispatchSummary: any }> {
     const row = await db.queryOne('SELECT * FROM incidents WHERE id = ? OR tracking_number = ?', [id, id]);
     if (!row) {
-      return { incident: null, allocations: [], logs: [] };
+      return { incident: null, allocations: [], logs: [], dispatchSummary: null };
     }
 
     const incident = this.mapRowToIncident(row);
-    const [allocations, logs] = await Promise.all([
-      db.query('SELECT * FROM allocations WHERE incident_id = ? ORDER BY dispatched_at ASC', [incident.id]),
+    const [rawAllocations, logs] = await Promise.all([
+      db.query('SELECT * FROM allocations WHERE incident_id = ? ORDER BY estimated_arrival_minutes ASC, dispatched_at ASC', [
+        incident.id,
+      ]),
       db.query('SELECT * FROM agent_logs WHERE incident_id = ? ORDER BY created_at ASC', [incident.id]),
     ]);
 
-    return { incident, allocations, logs };
+    const { allocations, dispatchSummary } = await this.enrichAllocationsAndEta(incident, rawAllocations);
+
+    return { incident, allocations, logs, dispatchSummary };
   }
 
   /**

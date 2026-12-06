@@ -106,7 +106,8 @@ class _IncidentsScreenState extends State<IncidentsScreen> {
                       overflow: TextOverflow.ellipsis,
                     ),
                     subtitle: Text(
-                      '${complaint.trackingNumber} · ${complaint.status}\n'
+                      '${complaint.trackingNumber} · ${complaint.status}'
+                      '${complaint.etaMinutes != null && complaint.status != 'RESOLVED' ? ' · ETA ~${complaint.etaMinutes} min' : ''}\n'
                       '${complaint.address}',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
@@ -227,6 +228,32 @@ class _IncidentDetailScreenState extends State<IncidentDetailScreen> {
                     ),
                   ),
                 ),
+                if (complaint.etaMinutes != null &&
+                    complaint.status != 'RESOLVED') ...[
+                  const SizedBox(height: 12),
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(
+                        Icons.timer_outlined,
+                        color: Colors.green,
+                      ),
+                      title: Text(
+                        'Nearest Help ETA: ~${complaint.etaMinutes} min',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        [
+                          if (complaint.nearestUnit.isNotEmpty)
+                            complaint.nearestUnit,
+                          if (complaint.nearestStation.isNotEmpty)
+                            complaint.nearestStation,
+                          if (complaint.distanceKm != null)
+                            '${complaint.distanceKm!.toStringAsFixed(1)} km away',
+                        ].join(' · '),
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Text(
                   'Emergency response status',
@@ -243,25 +270,37 @@ class _IncidentDetailScreenState extends State<IncidentDetailScreen> {
                   )
                 else
                   ...complaint.allocations.map(
-                    (allocation) => Card(
-                      child: ListTile(
-                        leading: const Icon(Icons.emergency),
-                        title: Text(
-                          jsonString(
+                    (allocation) {
+                      final unitName = jsonString(
+                        allocation['call_sign'] ??
                             allocation['resourceKind'] ??
-                                allocation['resource_kind'],
-                            jsonString(
-                              allocation['resourceId'] ??
-                                  allocation['resource_id'],
-                              'Emergency Unit',
-                            ),
+                            allocation['resource_kind'],
+                        jsonString(
+                          allocation['resourceId'] ?? allocation['resource_id'],
+                          'Emergency Unit',
+                        ),
+                      );
+                      final eta = allocation['estimatedArrivalMinutes'] ??
+                          allocation['estimated_arrival_minutes'];
+                      final dist = allocation['distanceKm'] ?? allocation['distance_km'];
+                      final etaPart = eta != null && num.tryParse('$eta') != null
+                          ? ' · ETA ~${num.tryParse('$eta')!.round()} min'
+                          : '';
+                      final distPart = dist != null && double.tryParse('$dist') != null
+                          ? ' (${double.tryParse('$dist')!.toStringAsFixed(1)} km)'
+                          : '';
+                      final station = jsonString(allocation['station_name']);
+                      return Card(
+                        child: ListTile(
+                          leading: const Icon(Icons.emergency),
+                          title: Text(unitName),
+                          subtitle: Text(
+                            'Status: ${jsonString(allocation['status'], 'DISPATCHED')}$etaPart$distPart'
+                            '${station.isNotEmpty ? '\n$station' : ''}',
                           ),
                         ),
-                        subtitle: Text(
-                          'Status: ${jsonString(allocation['status'], 'DISPATCHED')}',
-                        ),
-                      ),
-                    ),
+                      );
+                    },
                   ),
               ],
             ),

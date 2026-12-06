@@ -18,6 +18,15 @@ interface IncidentItem {
   status: string;
   confidenceScore: number;
   activatedAgents: string[];
+  dispatchSummary?: {
+    nearestUnit: string;
+    nearestKind: string;
+    stationName?: string;
+    etaMinutes: number;
+    distanceKm: number;
+    totalUnitsDispatched: number;
+    isEstimated?: boolean;
+  } | null;
   createdAt: string;
 }
 
@@ -76,6 +85,15 @@ export const LiveIncidentFeed: React.FC = () => {
       const incidentId = envelope?.payload?.incidentId || envelope?.correlationId;
       if (!incidentId) return;
       setIncidents((prev) => prev.map((inc) => (inc.id === incidentId ? { ...inc, status: 'RESOLVED' } : inc)));
+    });
+
+    socket.on('RESOURCE_ALLOCATED', () => {
+      fetch(buildApiUrl('/api/incidents?limit=25'))
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data?.incidents) setIncidents(data.incidents);
+        })
+        .catch(() => undefined);
     });
 
     return () => {
@@ -154,6 +172,17 @@ export const LiveIncidentFeed: React.FC = () => {
                 <span className="truncate max-w-[200px]">{inc.location.address || `${inc.location.latitude}, ${inc.location.longitude}`}</span>
                 <span>{new Date(inc.createdAt).toLocaleTimeString()}</span>
               </div>
+
+              {inc.dispatchSummary && inc.status !== 'RESOLVED' && (
+                <div className="flex items-center justify-between text-[10px] px-2 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-300">
+                  <span className="font-semibold truncate">
+                    Nearest Help: {inc.dispatchSummary.nearestUnit}
+                  </span>
+                  <span className="font-mono font-bold shrink-0 ml-2">
+                    ETA ~{inc.dispatchSummary.etaMinutes} min · {inc.dispatchSummary.distanceKm} km
+                  </span>
+                </div>
+              )}
 
               {inc.activatedAgents && inc.activatedAgents.length > 0 && (
                 <div className="flex flex-wrap gap-1 pt-1">

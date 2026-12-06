@@ -111,6 +111,11 @@ class Incident {
     this.reporterName = '',
     this.reporterUserId = '',
     this.allocations = const [],
+    this.etaMinutes,
+    this.distanceKm,
+    this.nearestUnit = '',
+    this.nearestStation = '',
+    this.etaEstimated = false,
   });
 
   final String id;
@@ -127,11 +132,27 @@ class Incident {
   final String reporterName;
   final String reporterUserId;
   final List<JsonMap> allocations;
+  final int? etaMinutes;
+  final double? distanceKm;
+  final String nearestUnit;
+  final String nearestStation;
+  final bool etaEstimated;
 
   factory Incident.fromJson(JsonMap json) {
     final location = asJsonMap(json['location']);
     final reporter = asJsonMap(json['reporter']);
     final rawAllocations = json['allocations'];
+    final summary = asJsonMap(json['dispatchSummary']);
+    final allocations = rawAllocations is List
+        ? rawAllocations.map((item) => asJsonMap(item)).toList()
+        : const <JsonMap>[];
+
+    final rawEta = summary['etaMinutes'];
+    final parsedEta = rawEta is num ? rawEta.toInt() : int.tryParse('$rawEta');
+    final rawDist = summary['distanceKm'];
+    final parsedDist =
+        rawDist is num ? rawDist.toDouble() : double.tryParse('$rawDist');
+
     return Incident(
       id: jsonString(json['id']),
       trackingNumber: jsonString(json['trackingNumber'], 'INCIDENT'),
@@ -146,9 +167,12 @@ class Incident {
       createdAt: jsonString(json['createdAt']),
       reporterName: jsonString(reporter['name']),
       reporterUserId: jsonString(reporter['userId']),
-      allocations: rawAllocations is List
-          ? rawAllocations.map((item) => asJsonMap(item)).toList()
-          : const [],
+      allocations: allocations,
+      etaMinutes: parsedEta,
+      distanceKm: parsedDist,
+      nearestUnit: jsonString(summary['nearestUnit']),
+      nearestStation: jsonString(summary['stationName']),
+      etaEstimated: summary['isEstimated'] == true,
     );
   }
 }

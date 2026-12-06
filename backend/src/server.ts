@@ -296,9 +296,24 @@ export function createApp() {
         submittedVia: submittedVia || 'WEB_PORTAL',
       });
 
+      let allocations: any[] = [];
+      let dispatchSummary: any = null;
+      if (incident.status === 'VERIFIED') {
+        await incidentService.waitForInitialAllocations(incident.id, 450);
+        const enriched = await incidentService.getIncidentById(incident.id);
+        allocations = enriched.allocations;
+        dispatchSummary = enriched.dispatchSummary;
+      }
+
       return res.status(201).json({
         message: 'Incident report submitted and evaluated successfully',
-        incident,
+        incident: {
+          ...incident,
+          allocations,
+          dispatchSummary,
+        },
+        allocations,
+        dispatchSummary,
       });
     } catch (err: any) {
       console.error('[API] Failed to submit incident:', err);
@@ -1159,16 +1174,27 @@ export function createApp() {
     }
   });
 
-  // 2. Trigger automated multi-agency test mission
+  // 2. Trigger automated multi-agency test mission (respects citizen GPS location if supplied)
   app.post('/api/simulation/trigger-mission', async (req: Request, res: Response) => {
     try {
-      const { scenario } = req.body;
+      const { scenario, location } = req.body;
+      const customLat = Number(location?.latitude);
+      const customLng = Number(location?.longitude);
+      const hasCustomLocation =
+        Number.isFinite(customLat) &&
+        Number.isFinite(customLng) &&
+        customLat >= -90 &&
+        customLat <= 90 &&
+        customLng >= -180 &&
+        customLng <= 180;
 
       const scenarios: Record<string, any> = {
         COLLAPSE: {
           type: 'BUILDING_COLLAPSE',
-          title: 'Structural Failure at Phoenix Marketcity Aegis Wing',
-          description: 'Reported partial ceiling collapse in retail atrium with trapped individuals and dust plume',
+          title: hasCustomLocation
+            ? 'Structural Collapse Emergency Near Citizen Location'
+            : 'Structural Failure at Phoenix Marketcity Wing',
+          description: 'Reported partial ceiling collapse with trapped individuals requiring immediate multi-agency rescue',
           severity: 5,
           location: {
             latitude: 18.5621,
@@ -1178,8 +1204,10 @@ export function createApp() {
         },
         FIRE: {
           type: 'FIRE_STRUCTURE',
-          title: '3-Alarm Commercial Fire at World Trade Center Tower 2',
-          description: 'Heavy black smoke and visible flames on floors 4-6, multiple office workers evacuating',
+          title: hasCustomLocation
+            ? '3-Alarm Fire Emergency Near Citizen Location'
+            : '3-Alarm Commercial Fire at World Trade Center Tower 2',
+          description: 'Heavy black smoke and visible flames requiring rapid fire & medical response',
           severity: 4,
           location: {
             latitude: 18.5529,
@@ -1189,8 +1217,10 @@ export function createApp() {
         },
         TRAFFIC: {
           type: 'TRAFFIC_ACCIDENT',
-          title: 'Mass Pileup on Western Expressway Bypass',
-          description: 'Multiple vehicle collision involving tanker truck and commuter bus with injured passengers',
+          title: hasCustomLocation
+            ? 'Multi-Vehicle Pileup Near Citizen Location'
+            : 'Mass Pileup on Western Expressway Bypass',
+          description: 'Multiple vehicle collision with injured passengers requiring immediate ambulance & traffic control',
           severity: 3,
           location: {
             latitude: 18.5985,
@@ -1201,13 +1231,23 @@ export function createApp() {
       };
 
       const selected = scenarios[scenario] || scenarios.COLLAPSE;
+      const finalLocation = hasCustomLocation
+        ? {
+            latitude: Number(customLat.toFixed(6)),
+            longitude: Number(customLng.toFixed(6)),
+            address:
+              typeof location?.address === 'string' && location.address.trim()
+                ? location.address.trim()
+                : `Citizen GPS (${customLat.toFixed(4)}, ${customLng.toFixed(4)})`,
+          }
+        : selected.location;
 
       const incident = await incidentService.createIncident({
         type: selected.type,
         title: selected.title,
         description: selected.description,
         severity: selected.severity,
-        location: selected.location,
+        location: finalLocation,
         reporter: {
           name: 'City Simulation Controller',
           phone: '+91-20-25550000',
@@ -1574,7 +1614,8 @@ export function createApp() {
       if (!updated) return res.status(404).json({ error: 'User not found' });
       return res.json(updated);
     } catch (err: any) {
-      return res.status(500).json({ error: err.message });
+      const status = err.message?.includes('Maximum limit') ? 400 : 500;
+      return res.status(status).json({ error: err.message });
     }
   });
 

@@ -118,29 +118,31 @@ npm run dev:admin
 ```
 
 ### Flutter Citizen App (`flutter_mobile/`)
-The Flutter citizen app **connects automatically on startup** to the live Render cloud backend (`https://aegis-backend-s1fu.onrender.com`) with a 60-second cold-start wake-up timeout, automatic JWT token rotation (`/api/auth/refresh`), auto-migration away from unreachable local overrides, and automatic refresh of **My Complaints** when switching tabs (no manual save/reconnect step required). Optional local overrides (`Emulator 10.0.2.2`, `USB 127.0.0.1`, or custom LAN URL) remain available in the **Account & Server** tab.
+The Flutter citizen app connects directly to the live Render cloud backend (`https://aegis-backend-s1fu.onrender.com` + Neon PostgreSQL) with no server-switching UI, silent cold-start wake-up ping, automatic JWT token rotation (`/api/auth/refresh`), citizen self-registration (`POST /api/auth/register`) with Admin verification status tracking, automatic device GPS acquisition, **Nearest Help ETA (`~X min · Y km`)** feedback on submission and detail tracking, and automatic refresh of **My Complaints** when switching tabs.
 
 - **Android APK Download (GitHub Releases):** Automatically built via [.github/workflows/build-citizen-apk.yml](.github/workflows/build-citizen-apk.yml) and published at:
   `https://github.com/om-bagade2007/Multi-Agent_EDI/releases/latest/download/aegis-citizen.apk`
 
-To run against a local backend on an Android emulator:
+To run from source:
 ```powershell
 cd flutter_mobile
 flutter pub get
-flutter run --dart-define=API_BASE_URL=http://10.0.2.2:5000
+flutter run
 ```
 
-### Admin Portal Sign-In
-The admin portal requires an administrator account and RFC 6238 TOTP two-factor authentication. On first sign-in, if TOTP is not yet enrolled, the portal displays a setup key to add to an authenticator app; enter the generated 6-digit code to complete sign-in.
+### Admin Portal Sign-In & Master Admin Governance
+- **No Mandatory 2FA:** Administrators and Master Administrators sign in directly with email and password without mandatory two-factor authentication challenges (optional 2FA remains supported if manually enabled).
+- **Master Admin Authority (Max 5):** Up to **5 `MASTER_ADMIN` accounts** are permitted platform-wide (enforced in backend APIs and Admin Portal). Only a Master Admin can create, promote, edit, verify, reset passwords for, force-logout, deactivate, or delete `ADMIN` and `MASTER_ADMIN` accounts. Regular `ADMIN` accounts manage operations, review queues, fleet/hospitals, and citizen account verification.
 
 ---
 
 ## 4. Key Operational Capabilities & Cloud Hosting
 
-### Live Simulation Map, Road Routing & Facility Placement
-- **Verified Pune PMC + PCMC Facility Network:** Seeded via [seedData.json](backend/src/db/seedData.json) with 8 Hospitals (Sassoon General, Manipal Kharadi, Deenanath Mangeshkar, Sahyadri Bibwewadi & Hadapsar, Bharati Vidyapeeth, Aditya Birla Memorial PCMC, Sancheti), 6 Police Stations, 5 Fire Stations, 2 Disaster Battalions (`NDRF-BAT-05` Sudumbare & `SDRF-CO-09` Shivajinagar), and 3 Relief Shelters. Pre-existing databases automatically upgrade legacy placeholder coordinates on startup via `upgradeLegacySeedFacilitiesIfNeeded()`.
-- **OSRM / ORS Road Routing:** `RoutingService` ([routingService.ts](backend/src/services/routingService.ts)) resolves road-following polylines (`ROUTING_PROVIDER=osrm` by default, with optional OpenRouteService key and Haversine fallback) across all 4 dispatch agents (`HOSPITAL`, `POLICE`, `FIRE`, `DISASTER`) and `/api/proxy/routing`, persisting `route_geometry` into `allocations`.
-- **Interactive Layer Controls:** [LiveSimulationMap.tsx](frontend/src/components/LiveSimulationMap.tsx) renders all facility layers (**Hospitals**, **Police**, **Fire**, **Disaster** bases, **Shelters / Evac Zones**), active **Routes**, **Units**, and **Fit All** bounds, animating units smoothly by cumulative Haversine distance along road paths.
+### Live Simulation Map, Device-GPS Dispatch, Nearest-Help ETA & Auto-Close
+- **Verified Pune PMC + PCMC Facility Network:** Seeded via [seedData.json](backend/src/db/seedData.json) with 8 Hospitals (Sassoon General, Manipal Kharadi, Deenanath Mangeshkar, Sahyadri Bibwewadi & Hadapsar, Bharati Vidyapeeth Katraj, Aditya Birla Memorial PCMC, Sancheti), 6 Police Stations, 5 Fire Stations (including Katraj & Kondhwa), 2 Disaster Battalions (`NDRF-BAT-05` Sudumbare & `SDRF-CO-09` Shivajinagar), and 3 Relief Shelters. The coverage boundary spans PMC + PCMC including Southern Pune / Katraj (`18.405°N` through PCMC).
+- **Citizen Location-First Reporting & Simulation:** Both the web **Incident Report Form** and Flutter **SOS Screen** auto-detect the citizen's live device GPS on launch (preserving device GPS even when testing sample complaint presets). The [LiveSimulationMap.tsx](frontend/src/components/LiveSimulationMap.tsx) view automatically pans to active/new citizen incidents, supports **My GPS** & **Deploy: Near Me** scenario testing at the user's coordinates, and animates nearest dispatched units along OSRM road polylines.
+- **Citizen Nearest-Help ETA:** `POST /api/incidents`, `GET /api/incidents`, and `GET /api/incidents/:id` compute and return `dispatchSummary` with the nearest unit call sign, facility/station name, distance (`km`), and **estimated arrival time (`etaMinutes`)** displayed in both web and mobile citizen views.
+- **Auto-Close After Rescue Completion:** Once all dispatched units reach `ON_SCENE` (`100%` route progress) and complete on-scene rescue (~4s), [LiveSimulationMap.tsx](frontend/src/components/LiveSimulationMap.tsx) automatically resolves the incident via `POST /api/incidents/:id/resolve` (`Auto-Close ON/OFF` toggle), freeing fleet units and notifying clients over Socket.IO.
 
 ### Incident Resolution Lifecycle & Type-Aware Deduplication
 - **Type-Aware & DB-Synced Duplicate Check:** `MasterCoordinatorAgent` checks proximity (`300m` default) and time window (`30m` default) only against active (`REPORTED`/`VERIFIED`/`DISPATCHING`/`IN_PROGRESS`) incidents of the **same category**, pruning expired, resolved, rejected, or reset incidents.
@@ -160,7 +162,7 @@ The admin portal requires an administrator account and RFC 6238 TOTP two-factor 
 
 | Role | Email | Password | Access Level |
 | :--- | :--- | :--- | :--- |
-| **Master Admin** | `masteradmin@marco.gov` | `Admin@123` | Root authority: add/edit/remove Admins, grant Admin access & full system control (no mandatory 2FA) |
+| **Master Admin** | `masteradmin@marco.gov` | `Admin@123` | Root authority (max 5 total): add/edit/remove Admins, grant Admin access & full system control (no 2FA) |
 | **Citizen (Flutter / Web)** | `citizen.user@aegis.gov` | `emergency123` | Citizen login/registration, complaint/SOS filing & status tracking |
 | **Admin / Dispatcher** | `admin@aegis.gov` | `emergency123` | Operational control, citizen verification, Resolve & History (no mandatory 2FA) |
 | **Hospital Staff** | `staff.central@hospital.aegis.gov` | `emergency123` | Hospital bed management & triage telemetry (`hosp-001`) |

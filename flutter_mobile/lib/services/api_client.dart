@@ -705,7 +705,13 @@ class ApiClient implements AegisApi {
         'submittedVia': 'MOBILE_APP',
       },
     );
-    final incident = asJsonMap(data['incident']);
+    final incident = Map<String, dynamic>.from(asJsonMap(data['incident']));
+    if (data['allocations'] is List && incident['allocations'] == null) {
+      incident['allocations'] = data['allocations'];
+    }
+    if (data['dispatchSummary'] is Map && incident['dispatchSummary'] == null) {
+      incident['dispatchSummary'] = data['dispatchSummary'];
+    }
     if (incident.isEmpty || jsonString(incident['id']).isEmpty) {
       throw const ApiException('The server did not return a complaint ID.');
     }
@@ -737,9 +743,12 @@ class ApiClient implements AegisApi {
   @override
   Future<Incident> getIncident(String id) async {
     final data = await _request('/api/incidents/${Uri.encodeComponent(id)}');
-    final incident = asJsonMap(data['incident']);
+    final incident = Map<String, dynamic>.from(asJsonMap(data['incident']));
     if (data['allocations'] is List && incident['allocations'] == null) {
       incident['allocations'] = data['allocations'];
+    }
+    if (data['dispatchSummary'] is Map && incident['dispatchSummary'] == null) {
+      incident['dispatchSummary'] = data['dispatchSummary'];
     }
     if (incident.isEmpty) {
       throw const ApiException('Complaint details were not returned.');

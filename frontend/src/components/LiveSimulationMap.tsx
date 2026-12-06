@@ -78,9 +78,12 @@ export const LiveSimulationMap: React.FC = () => {
   const [backendError, setBackendError] = useState<string | null>(null);
   const [autoCloseEnabled, setAutoCloseEnabled] = useState<boolean>(true);
   const [resolutionBanner, setResolutionBanner] = useState<string | null>(null);
+  const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [deployAtMyLocation, setDeployAtMyLocation] = useState<boolean>(true);
 
   const autoResolveTimersRef = useRef<Map<string, number>>(new Map());
   const resolvingIncidentsRef = useRef<Set<string>>(new Set());
+  const didInitialAutoFocusRef = useRef<boolean>(false);
 
   // Active simulated vehicles moving on the map
   const [simulatedUnits, setSimulatedUnits] = useState<SimulatedUnit[]>([]);
@@ -241,6 +244,13 @@ export const LiveSimulationMap: React.FC = () => {
       );
       setBackendError(null);
       extractUnitsFromMissions(data.activeMissions || []);
+      if (!didInitialAutoFocusRef.current && mapRef.current && Array.isArray(data.incidents) && data.incidents.length > 0) {
+        const latestInc = data.incidents[0];
+        if (latestInc?.location?.latitude && latestInc?.location?.longitude) {
+          didInitialAutoFocusRef.current = true;
+          mapRef.current.flyTo([latestInc.location.latitude, latestInc.location.longitude], 13, { duration: 0.8 });
+        }
+      }
       setLoading(false);
     } catch (err) {
       console.error('Failed to load simulation state:', err);
@@ -475,13 +485,36 @@ export const LiveSimulationMap: React.FC = () => {
 
     fetchSimulationState();
 
+    if ('geolocation' in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const coords = {
+            latitude: Number(pos.coords.latitude.toFixed(6)),
+            longitude: Number(pos.coords.longitude.toFixed(6)),
+          };
+          setUserLocation(coords);
+          if (!didInitialAutoFocusRef.current && mapRef.current) {
+            mapRef.current.flyTo([coords.latitude, coords.longitude], 13, { duration: 0.8 });
+          }
+        },
+        () => undefined,
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
+      );
+    }
+
     // WebSocket listener for real-time dispatch updates
     const socket = io(WS_BASE_URL || undefined, {
       transports: ['websocket', 'polling'],
       withCredentials: true,
     });
 
-    socket.on('INCIDENT_CREATED', () => fetchSimulationState());
+    socket.on('INCIDENT_CREATED', (envelope: any) => {
+      const incLoc = envelope?.payload?.incident?.location;
+      if (incLoc?.latitude && incLoc?.longitude && mapRef.current) {
+        mapRef.current.flyTo([incLoc.latitude, incLoc.longitude], 13, { duration: 0.8 });
+      }
+      void fetchSimulationState();
+    });
     socket.on('INCIDENT_VERIFIED', () => fetchSimulationState());
     socket.on('RESOURCE_ALLOCATED', () => fetchSimulationState());
     socket.on('ROUTE_UPDATE', () => fetchSimulationState());
@@ -1001,17 +1034,29 @@ export const LiveSimulationMap: React.FC = () => {
     }
   }, [simulatedUnits, visibleLayers]);
 
-  // Trigger test crisis on demand
+  // Trigger test crisis on demand (uses citizen device GPS when available & toggled on)
   const handleTriggerScenario = async (scenario: string) => {
     try {
       setLoading(true);
+      const payload: Record<string, any> = { scenario };
+      if (deployAtMyLocation && userLocation) {
+        payload.location = {
+          latitude: userLocation.latitude,
+          longitude: userLocation.longitude,
+          address: `Citizen Device Location (${userLocation.latitude.toFixed(4)}, ${userLocation.longitude.toFixed(4)})`,
+        };
+      }
       const res = await fetch(buildApiUrl('/api/simulation/trigger-mission'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scenario }),
+        body: JSON.stringify(payload),
       });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
+      }
+      const created = await res.json().catch(() => null);
+      if (created?.incident?.location?.latitude && mapRef.current) {
+        mapRef.current.flyTo([created.incident.location.latitude, created.incident.location.longitude], 13, { duration: 0.8 });
       }
       await fetchSimulationState();
     } catch (err: any) {
@@ -1160,6 +1205,30 @@ export const LiveSimulationMap: React.FC = () => {
             <CheckCircle2 className="w-3.5 h-3.5" />
             <span>Auto-Close {autoCloseEnabled ? 'ON' : 'OFF'}</span>
           </button>
+
+          {userLocation && (
+            <>
+              <button
+                onClick={() => mapRef.current?.flyTo([userLocation.latitude, userLocation.longitude], 14, { duration: 0.8 })}
+                className="px-2.5 py-2 rounded-xl border border-cyan-500/40 bg-cyan-500/15 text-cyan-300 text-[11px] font-semibold transition flex items-center gap-1 hover:bg-cyan-500/25"
+                title="Center map on your device GPS location"
+              >
+                <Crosshair className="w-3.5 h-3.5" />
+                <span>My GPS</span>
+              </button>
+              <button
+                onClick={() => setDeployAtMyLocation((prev) => !prev)}
+                className={`px-2.5 py-2 rounded-xl border text-[11px] font-semibold transition ${
+                  deployAtMyLocation
+                    ? 'bg-blue-500/15 border-blue-500/40 text-blue-300'
+                    : 'bg-slate-800 border-slate-700 text-slate-400'
+                }`}
+                title="Deploy test scenarios near your current GPS coordinates"
+              >
+                {deployAtMyLocation ? 'Deploy: Near Me' : 'Deploy: City Preset'}
+              </button>
+            </>
+          )}
 
           {loading && (
             <div className="flex items-center gap-1.5 px-2 text-xs text-emerald-400 font-mono">

@@ -57,6 +57,7 @@ async function runCloudReadinessTests() {
     { name: 'Nigdi / Akurdi (PCMC NW)', lat: 18.6532, lng: 73.7712 },
     { name: 'Bhosari (PCMC North)', lat: 18.6345, lng: 73.8476 },
     { name: 'Wakad / Hinjawadi (PCMC West)', lat: 18.5985, lng: 73.7582 },
+    { name: 'Katraj South / Ambegaon (PMC South)', lat: 18.42, lng: 73.855 },
   ];
 
   for (const pt of insidePoints) {

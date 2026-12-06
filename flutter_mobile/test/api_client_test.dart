@@ -199,6 +199,68 @@ void main() {
       expect(capturedRequest.headers['authorization'], 'Bearer citizen-jwt-123');
     });
 
+    test('parses dispatchSummary nearest-help ETA on incident submission', () async {
+      final sessionStore = _MemorySessionStore(token: 'citizen-jwt-123');
+      final client = ApiClient(
+        baseUrl: ApiClient.defaultRenderBaseUrl,
+        client: MockClient((_) async {
+          return http.Response(
+            jsonEncode({
+              'incident': {
+                'id': 'inc-katraj-1',
+                'trackingNumber': 'AEGIS-2026-88888',
+                'type': 'MEDICAL_EMERGENCY',
+                'title': 'Emergency near Katraj',
+                'description': 'Medical aid at Katraj Chowk',
+                'status': 'VERIFIED',
+                'severity': 4,
+                'location': {
+                  'latitude': 18.445,
+                  'longitude': 73.857,
+                  'address': 'Katraj Chowk, Pune',
+                },
+                'createdAt': '2026-12-06T11:00:00.000Z',
+              },
+              'allocations': [
+                {
+                  'id': 'alloc-1',
+                  'resource_kind': 'AMBULANCE',
+                  'call_sign': 'MEDIC-301',
+                  'station_name': 'Bharati Vidyapeeth Hospital',
+                  'estimated_arrival_minutes': 4,
+                  'distance_km': 1.8,
+                  'status': 'DISPATCHED',
+                },
+              ],
+              'dispatchSummary': {
+                'nearestUnit': 'MEDIC-301',
+                'nearestKind': 'AMBULANCE',
+                'stationName': 'Bharati Vidyapeeth Hospital',
+                'etaMinutes': 4,
+                'distanceKm': 1.8,
+                'totalUnitsDispatched': 1,
+                'isEstimated': false,
+              },
+            }),
+            201,
+          );
+        }),
+        sessionStore: sessionStore,
+      );
+
+      final created = await client.submitComplaint(
+        type: 'MEDICAL_EMERGENCY',
+        description: 'Medical aid at Katraj Chowk',
+        severity: 4,
+        location: const LocationPoint(latitude: 18.445, longitude: 73.857),
+        address: 'Katraj Chowk, Pune',
+      );
+      expect(created.etaMinutes, 4);
+      expect(created.distanceKm, 1.8);
+      expect(created.nearestUnit, 'MEDIC-301');
+      expect(created.nearestStation, 'Bharati Vidyapeeth Hospital');
+    });
+
     test('surfaces field-level validation issues on HTTP 400 responses', () {
       final client = ApiClient(
         baseUrl: 'http://localhost:5000',

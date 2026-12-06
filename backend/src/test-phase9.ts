@@ -214,6 +214,40 @@ async function runPhase9Tests() {
     });
     check('Master Admin can create new ADMIN account (HTTP 201)', createSubAdminRes.status === 201);
 
+    // Step E: Verify Master Admin account cap (at most 5 MASTER_ADMIN accounts total)
+    for (let i = 2; i <= 5; i++) {
+      const mRes = await fetch(`${baseUrl}/api/admin/users`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${masterSession.accessToken}`,
+        },
+        body: JSON.stringify({
+          email: `master${i}@marco.gov`,
+          password: 'Password123!',
+          fullName: `Master Admin ${i}`,
+          phone: `+91-980000010${i}`,
+          role: 'MASTER_ADMIN',
+        }),
+      });
+      check(`Master Admin #${i} created within 5-account limit`, mRes.status === 201);
+    }
+    const sixthMasterRes = await fetch(`${baseUrl}/api/admin/users`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${masterSession.accessToken}`,
+      },
+      body: JSON.stringify({
+        email: 'master6@marco.gov',
+        password: 'Password123!',
+        fullName: 'Excess Master Admin 6',
+        phone: '+91-9800000199',
+        role: 'MASTER_ADMIN',
+      }),
+    });
+    check('6th Master Admin creation rejected with HTTP 400 (max 5 limit)', sixthMasterRes.status === 400);
+
     // -------------------------------------------------------------------------
     // TEST 4: Staff Optional 2FA Lifecycle (Setup, Enable, Challenge, Disable)
     // -------------------------------------------------------------------------

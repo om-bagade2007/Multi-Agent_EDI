@@ -20,9 +20,9 @@ export const PMC_PCMC_BOUNDARY_POLYGON: GeoPoint[] = [
   { latitude: 18.645, longitude: 73.925 }, // Charholi / Lohegaon NE
   { latitude: 18.59, longitude: 73.985 },  // Wagholi / Kharadi E
   { latitude: 18.505, longitude: 73.965 }, // Hadapsar / Manjri E
-  { latitude: 18.445, longitude: 73.905 }, // Undri / Kondhwa SE
-  { latitude: 18.43, longitude: 73.845 },  // Katraj / Ambegaon S
-  { latitude: 18.445, longitude: 73.785 }, // Dhayari / Sinhagad Rd SW
+  { latitude: 18.435, longitude: 73.915 }, // Undri / Kondhwa SE
+  { latitude: 18.405, longitude: 73.855 }, // Katraj / Ambegaon S (covers Katraj Ghat & New Katraj)
+  { latitude: 18.425, longitude: 73.78 },  // Dhayari / Sinhagad Rd SW
   { latitude: 18.49, longitude: 73.755 },  // Warje / Bavdhan W
   { latitude: 18.585, longitude: 73.715 }, // Sus / Hinjawadi W
   { latitude: 18.64, longitude: 73.73 },   // Wakad / Tathawade NW

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -35,6 +37,7 @@ class _SosScreenState extends State<SosScreen> {
   String _type = 'MEDICAL_EMERGENCY';
   int _severity = 5;
   LocationPoint? _location;
+  bool _usingSampleLocation = false;
   bool _loadingLocation = false;
   bool _submitting = false;
 
@@ -43,6 +46,24 @@ class _SosScreenState extends State<SosScreen> {
     super.initState();
     _nameController.text = widget.session.user.fullName;
     _phoneController.text = widget.session.user.phone;
+    unawaited(_autoAcquireDeviceLocation());
+  }
+
+  Future<void> _autoAcquireDeviceLocation() async {
+    try {
+      final location = await widget.locationService.currentPosition();
+      if (!mounted) return;
+      setState(() {
+        _location = location;
+        _usingSampleLocation = false;
+        if (_addressController.text.trim().isEmpty) {
+          _addressController.text =
+              'Device GPS (${location.latitude.toStringAsFixed(4)}, ${location.longitude.toStringAsFixed(4)})';
+        }
+      });
+    } catch (_) {
+      // Silently wait for user to grant location or choose sample location.
+    }
   }
 
   @override
@@ -61,15 +82,26 @@ class _SosScreenState extends State<SosScreen> {
       _titleController.text = preset.title;
       _descriptionController.text = preset.description;
       _severity = preset.severity;
-      _addressController.text = preset.address;
-      _location = preset.location;
+      // Preserve live device GPS location if already acquired; only fall back to sample location if none exists.
+      if (_location == null) {
+        _location = preset.location;
+        _usingSampleLocation = true;
+      }
+      if (_addressController.text.trim().isEmpty || _usingSampleLocation) {
+        _addressController.text = preset.address;
+      }
     });
-    _showMessage('Loaded sample complaint: ${preset.label}');
+    _showMessage(
+      _usingSampleLocation
+          ? 'Loaded sample complaint: ${preset.label}'
+          : 'Loaded "${preset.label}" using your current GPS location.',
+    );
   }
 
   void _useSamplePuneLocation() {
     setState(() {
       _location = samplePuneCenter;
+      _usingSampleLocation = true;
       if (_addressController.text.trim().isEmpty) {
         _addressController.text = samplePuneAddress;
       }
@@ -82,7 +114,16 @@ class _SosScreenState extends State<SosScreen> {
     try {
       final location = await widget.locationService.currentPosition();
       if (!mounted) return;
-      setState(() => _location = location);
+      setState(() {
+        _location = location;
+        _usingSampleLocation = false;
+        if (_addressController.text.trim().isEmpty ||
+            _addressController.text == samplePuneAddress ||
+            _addressController.text.startsWith('Device GPS (')) {
+          _addressController.text =
+              'Device GPS (${location.latitude.toStringAsFixed(4)}, ${location.longitude.toStringAsFixed(4)})';
+        }
+      });
       _showMessage('Current GPS location acquired.');
     } catch (error) {
       if (mounted) _showMessage('$error');
@@ -126,7 +167,14 @@ class _SosScreenState extends State<SosScreen> {
     setState(() => _submitting = true);
     try {
       var location = _location;
-      location ??= await widget.locationService.currentPosition();
+      if (location == null || _usingSampleLocation) {
+        try {
+          location = await widget.locationService.currentPosition();
+          _usingSampleLocation = false;
+        } catch (_) {
+          if (location == null) rethrow;
+        }
+      }
       if (!mounted) return;
       setState(() => _location = location);
 
@@ -149,11 +197,17 @@ class _SosScreenState extends State<SosScreen> {
       _titleController.clear();
       _descriptionController.clear();
       widget.onComplaintSubmitted?.call();
-      _showMessage('Complaint received: ${incident.trackingNumber}');
+      final etaLabel = incident.etaMinutes != null
+          ? ' · Nearest help ETA ~${incident.etaMinutes} min'
+          : '';
+      _showMessage('Complaint received: ${incident.trackingNumber}$etaLabel');
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) =>
-              IncidentDetailScreen(api: widget.api, incidentId: incident.id),
+          builder: (_) => IncidentDetailScreen(
+            api: widget.api,
+            incidentId: incident.id,
+            initialIncident: incident,
+          ),
         ),
       );
     } catch (error) {
@@ -453,7 +507,9 @@ class _SosScreenState extends State<SosScreen> {
                   subtitle: Text(
                     location == null
                         ? 'Tap refresh for GPS or use sample Pune location below.'
-                        : 'Accuracy: ${location.accuracyMeters?.round() ?? 'sample'} m',
+                        : _usingSampleLocation
+                        ? 'Sample fallback location (tap refresh for your live GPS)'
+                        : 'Live Device GPS (${location.accuracyMeters?.round() ?? 10} m accuracy)',
                   ),
                   trailing: IconButton(
                     tooltip: 'Acquire GPS location',

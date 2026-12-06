@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Flame,
@@ -14,6 +14,8 @@ import {
   Phone,
   User,
   Radio,
+  Clock,
+  Truck,
 } from 'lucide-react';
 import { LeafletMapPicker } from './LeafletMapPicker.js';
 import { buildApiUrl } from '../config.js';
@@ -49,34 +51,44 @@ export const IncidentReportForm: React.FC<{ onReportSubmitted?: (incident: any) 
   const [reporterPhone, setReporterPhone] = useState('');
   const [isAnonymous, setIsAnonymous] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
+  const [gpsStatus, setGpsStatus] = useState<'detecting' | 'acquired' | 'default'>('default');
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [photoFileMeta, setPhotoFileMeta] = useState<{ name: string; type: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submissionResult, setSubmissionResult] = useState<any | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Auto-detect browser GPS coordinates
-  const handleGetLocation = () => {
-    setIsLocating(true);
-    if ('geolocation' in navigator) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          setLatitude(Number(pos.coords.latitude.toFixed(6)));
-          setLongitude(Number(pos.coords.longitude.toFixed(6)));
-          setAddress(`GPS Location (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`);
-          setIsLocating(false);
-        },
-        (_err) => {
-          setIsLocating(false);
-          alert('GPS detection unavailable or permission denied. Defaulted to Pune Center.');
-        },
-        { enableHighAccuracy: true, timeout: 8000 }
-      );
-    } else {
-      setIsLocating(false);
-      alert('Geolocation is not supported by your browser.');
+  const detectDeviceGps = (silent: boolean) => {
+    if (!('geolocation' in navigator)) {
+      if (!silent) alert('Geolocation is not supported by your browser.');
+      return;
     }
+    setIsLocating(true);
+    if (silent) setGpsStatus('detecting');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLatitude(Number(pos.coords.latitude.toFixed(6)));
+        setLongitude(Number(pos.coords.longitude.toFixed(6)));
+        setAddress(`Device GPS (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`);
+        setGpsStatus('acquired');
+        setIsLocating(false);
+      },
+      () => {
+        setIsLocating(false);
+        setGpsStatus('default');
+        if (!silent) {
+          alert('GPS detection unavailable or permission denied. Defaulted to Pune Center — you can click the map pin manually.');
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+    );
   };
+
+  useEffect(() => {
+    detectDeviceGps(true);
+  }, []);
+
+  const handleGetLocation = () => detectDeviceGps(false);
 
   // Handle Photo File Upload
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -151,9 +163,34 @@ export const IncidentReportForm: React.FC<{ onReportSubmitted?: (incident: any) 
         throw new Error(data.message || data.error || 'Failed to submit report');
       }
 
-      setSubmissionResult(data.incident);
+      const submittedIncident = {
+        ...data.incident,
+        allocations: data.allocations || data.incident?.allocations || [],
+        dispatchSummary: data.dispatchSummary || data.incident?.dispatchSummary || null,
+      };
+      setSubmissionResult(submittedIncident);
+      if (submittedIncident.id) {
+        window.setTimeout(() => {
+          fetch(buildApiUrl(`/api/incidents/${submittedIncident.id}`))
+            .then((r) => (r.ok ? r.json() : null))
+            .then((fresh) => {
+              if (!fresh?.incident) return;
+              setSubmissionResult((prev: any) =>
+                prev && prev.id === fresh.incident.id
+                  ? {
+                      ...prev,
+                      status: fresh.incident.status,
+                      allocations: fresh.allocations || prev.allocations,
+                      dispatchSummary: fresh.dispatchSummary || prev.dispatchSummary,
+                    }
+                  : prev
+              );
+            })
+            .catch(() => undefined);
+        }, 1200);
+      }
       if (onReportSubmitted) {
-        onReportSubmitted(data.incident);
+        onReportSubmitted(submittedIncident);
       }
     } catch (err: any) {
       setErrorMsg(err.message || 'Network error occurred while submitting distress report.');
@@ -239,6 +276,32 @@ export const IncidentReportForm: React.FC<{ onReportSubmitted?: (incident: any) 
               </span>
             </div>
 
+            {submissionResult.dispatchSummary && (
+              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-emerald-300 flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5" />
+                    Nearest Help ETA
+                  </span>
+                  <span className="font-mono text-sm font-extrabold text-white">
+                    ~{submissionResult.dispatchSummary.etaMinutes} min
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-slate-300">
+                  <span className="flex items-center gap-1">
+                    <Truck className="w-3 h-3 text-emerald-400" />
+                    {submissionResult.dispatchSummary.nearestUnit}
+                    {submissionResult.dispatchSummary.stationName
+                      ? ` · ${submissionResult.dispatchSummary.stationName}`
+                      : ''}
+                  </span>
+                  <span className="font-mono text-emerald-300">
+                    {submissionResult.dispatchSummary.distanceKm} km away
+                  </span>
+                </div>
+              </div>
+            )}
+
             <div className="text-[11px] text-slate-400 italic">
               {submissionResult.verificationDetails?.verificationNotes || 'Evaluation in progress.'}
             </div>
@@ -265,9 +328,18 @@ export const IncidentReportForm: React.FC<{ onReportSubmitted?: (incident: any) 
             Submit incident telemetry directly to the MARCO 5-Agent Master Dispatch Grid
           </p>
         </div>
-        <span className="text-xs bg-red-600/20 text-red-400 border border-red-500/30 px-3 py-1 rounded-full font-mono">
-          HOTLINE 112
-        </span>
+          <div className="text-right">
+            <span className="text-xs bg-red-600/20 text-red-400 border border-red-500/30 px-3 py-1 rounded-full font-mono block">
+              HOTLINE 112
+            </span>
+            <span className="text-[10px] text-slate-400 mt-1 block">
+              {gpsStatus === 'acquired'
+                ? '📍 Live Device GPS Active'
+                : gpsStatus === 'detecting'
+                ? 'Detecting device GPS…'
+                : 'Using map pin / default location'}
+            </span>
+          </div>
       </div>
 
       {errorMsg && (

@@ -922,6 +922,10 @@ export class AdminService {
       throw new Error(`User with email ${data.email} already exists.`);
     }
 
+    if (data.role === 'MASTER_ADMIN') {
+      await this.assertMasterAdminQuota();
+    }
+
     const id = `usr-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
     const passwordHash = await bcrypt.hash(data.password, 10);
     const now = new Date().toISOString();
@@ -980,6 +984,10 @@ export class AdminService {
     const user = await db.queryOne('SELECT * FROM users WHERE id = ?', [id]);
     if (!user) return null;
 
+    if (data.role === 'MASTER_ADMIN' && user.role !== 'MASTER_ADMIN') {
+      await this.assertMasterAdminQuota();
+    }
+
     const previousState = {
       fullName: user.full_name,
       phone: user.phone,
@@ -1034,6 +1042,13 @@ export class AdminService {
       socketService.broadcast('USER_UPDATED', updated);
     }
     return updated;
+  }
+
+  private async assertMasterAdminQuota(): Promise<void> {
+    const countRow = await db.queryOne<{ c: number }>('SELECT COUNT(*) as c FROM users WHERE role = ?', ['MASTER_ADMIN']);
+    if (Number(countRow?.c || 0) >= 5) {
+      throw new Error('Maximum limit reached: At most 5 Master Admin accounts are allowed.');
+    }
   }
 
   public async verifyUser(
