@@ -1,6 +1,6 @@
-# Aegis Emergency Response System (Pune PMC + PCMC)
+# MARCO – Multi-Agent Response & Crisis Operations (Pune PMC + PCMC)
 
-> **An autonomous multi-agent emergency response platform for real-time citizen triage, multi-agency responder dispatch, live geospatial tracking, hospital bed orchestration, and civil defense coordination.**
+> **An autonomous multi-agent emergency response platform for real-time citizen triage, multi-agency responder dispatch, live geospatial tracking, hospital bed orchestration, civil defense coordination, and adaptive System/Light/Dark theming.**
 
 ---
 

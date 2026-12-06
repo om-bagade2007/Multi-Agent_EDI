@@ -1,12 +1,21 @@
 import { FormEvent, useState } from 'react';
-import { ArrowLeft, ArrowRight, LoaderCircle, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, LoaderCircle, Monitor, Moon, ShieldCheck, Sun } from 'lucide-react';
 import { api } from '../services/api';
+import type { ResolvedTheme, ThemePreference } from '../theme';
 
 interface AdminLoginScreenProps {
   onAuthenticated: () => Promise<void>;
+  themePreference: ThemePreference;
+  resolvedTheme: ResolvedTheme;
+  onChangeTheme: (preference: ThemePreference) => void;
 }
 
-export function AdminLoginScreen({ onAuthenticated }: AdminLoginScreenProps) {
+export function AdminLoginScreen({
+  onAuthenticated,
+  themePreference,
+  resolvedTheme,
+  onChangeTheme,
+}: AdminLoginScreenProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
@@ -65,19 +74,49 @@ export function AdminLoginScreen({ onAuthenticated }: AdminLoginScreenProps) {
   };
 
   return (
-    <main className="min-h-screen bg-[#070b14] text-slate-100 flex items-center justify-center p-5">
+    <main className="min-h-screen bg-[#070b14] text-slate-100 flex flex-col items-center justify-center p-5 relative">
+      <div className="absolute top-4 right-4 flex items-center gap-1 rounded-xl border border-slate-800 bg-[#0d1322] p-1">
+        {(
+          [
+            { value: 'system', label: 'System', icon: Monitor },
+            { value: 'light', label: 'Light', icon: Sun },
+            { value: 'dark', label: 'Dark', icon: Moon },
+          ] as const
+        ).map((opt) => {
+          const Icon = opt.icon;
+          const active = themePreference === opt.value;
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => onChangeTheme(opt.value)}
+              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                active ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              <span>{opt.label}</span>
+            </button>
+          );
+        })}
+      </div>
       <section className="w-full max-w-md rounded-3xl border border-slate-800 bg-[#0d1322] p-7 shadow-2xl shadow-black/40 sm:p-9">
         <div className="mb-8 flex items-center gap-4">
           <img
-            src="/aegis-crest.png"
-            alt="Aegis Metropolis Emergency Crest"
+            src={resolvedTheme === 'dark' ? '/marco-logo-dark.png' : '/marco-logo-light.png'}
+            alt="MARCO Logo"
             className="h-14 w-14 rounded-xl object-contain"
           />
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.2em] text-cyan-300">
-              Aegis Emergency
-            </p>
-            <h1 className="mt-1 text-xl font-bold text-white">Command Center</h1>
+            <div className="flex items-center gap-1.5">
+              <img src="/marco-badge.png" alt="MARCO Hex Badge" className="h-4 w-4 object-contain" />
+              <p className="text-xs font-bold uppercase tracking-[0.2em] text-cyan-400">
+                MARCO
+              </p>
+            </div>
+            <h1 className="mt-1 text-lg font-bold text-white leading-tight">
+              Multi-Agent Response &amp; Crisis Operations
+            </h1>
           </div>
         </div>
 

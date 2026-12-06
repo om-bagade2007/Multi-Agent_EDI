@@ -325,15 +325,34 @@ void main() {
       expect(await client.getApiBaseUrl(), ApiClient.defaultRenderBaseUrl);
       expect(capturedRequest.url.host, 'aegis-backend-s1fu.onrender.com');
     });
+
+    test('defaults theme preference to system and persists overrides', () async {
+      final sessionStore = _MemorySessionStore();
+      final client = ApiClient(
+        baseUrl: ApiClient.defaultRenderBaseUrl,
+        sessionStore: sessionStore,
+      );
+
+      expect(await client.getThemePreference(), 'system');
+      await client.setThemePreference('light');
+      expect(await client.getThemePreference(), 'light');
+      await client.setThemePreference('dark');
+      expect(await client.getThemePreference(), 'dark');
+    });
   });
 }
 
 class _MemorySessionStore implements SessionStore {
-  _MemorySessionStore({this.token, this.sessionJson, this.apiBaseUrl});
+  _MemorySessionStore({
+    this.token,
+    this.sessionJson,
+    this.apiBaseUrl,
+  });
 
   String? token;
   String? sessionJson;
   String? apiBaseUrl;
+  String? themePreference;
 
   @override
   Future<String?> readToken() async => token;
@@ -358,4 +377,10 @@ class _MemorySessionStore implements SessionStore {
 
   @override
   Future<void> writeApiBaseUrl(String value) async => apiBaseUrl = value;
+
+  @override
+  Future<String?> readThemePreference() async => themePreference;
+
+  @override
+  Future<void> writeThemePreference(String mode) async => themePreference = mode;
 }

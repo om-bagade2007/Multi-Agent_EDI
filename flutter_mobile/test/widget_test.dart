@@ -4,7 +4,8 @@ import 'package:aegis_emergency_mobile/screens/server_settings_screen.dart';
 import 'package:aegis_emergency_mobile/screens/sos_screen.dart';
 import 'package:aegis_emergency_mobile/services/api_client.dart';
 import 'package:aegis_emergency_mobile/services/location_service.dart';
-import 'package:flutter/material.dart' show AxisDirection, Scrollable, TextField;
+import 'package:flutter/material.dart'
+    show AxisDirection, Brightness, Scrollable, TextField, Theme;
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -22,14 +23,32 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Login page renders sample citizen credentials & no responder UI
+      // Login page renders MARCO branding, sample citizen credentials & no responder UI
+      expect(find.text('MARCO Citizen Portal'), findsOneWidget);
       expect(find.text('Citizen Sign In'), findsOneWidget);
       expect(find.text('Email: citizen.user@aegis.gov'), findsOneWidget);
       expect(find.text('Responder'), findsNothing);
 
-      // Server setup is accessible from login screen before signing in
+      // Server & Theme settings are accessible from login screen before signing in
       await tester.tap(find.text('Server'));
       await tester.pumpAndSettle();
+      expect(find.text('Appearance & Theme'), findsOneWidget);
+      expect(find.text('System'), findsOneWidget);
+      await tester.tap(find.text('Light'));
+      await tester.pumpAndSettle();
+      expect(api.themePreference, 'light');
+      expect(
+        Theme.of(tester.element(find.text('Appearance & Theme'))).brightness,
+        Brightness.light,
+      );
+      await tester.tap(find.text('Dark'));
+      await tester.pumpAndSettle();
+      expect(api.themePreference, 'dark');
+      expect(
+        Theme.of(tester.element(find.text('Appearance & Theme'))).brightness,
+        Brightness.dark,
+      );
+
       await tester.enterText(
         find.byWidgetPredicate(
           (widget) =>
@@ -38,10 +57,26 @@ void main() {
         ),
         'http://127.0.0.1:5000',
       );
+      final serverScrollable = find
+          .descendant(
+            of: find.byType(ServerSettingsScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text('Save and test connection'),
+        150,
+        scrollable: serverScrollable,
+      );
       await tester.tap(find.text('Save and test connection'));
       await tester.pumpAndSettle();
       expect(api.apiBaseUrl, 'http://127.0.0.1:5000');
-      expect(find.text('Connected to the Aegis backend.'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Connected to the MARCO backend.'),
+        150,
+        scrollable: serverScrollable,
+      );
+      expect(find.text('Connected to the MARCO backend.'), findsOneWidget);
 
       await tester.pageBack();
       await tester.pumpAndSettle();
@@ -151,6 +186,7 @@ class _FakeApi implements AegisApi {
   bool submitted = false;
   String? loggedInEmail;
   String apiBaseUrl = 'http://10.0.2.2:5000';
+  String themePreference = 'system';
   CitizenSession? _session;
 
   final _incident = const Incident(
@@ -221,4 +257,10 @@ class _FakeApi implements AegisApi {
 
   @override
   Future<void> checkServer() async {}
+
+  @override
+  Future<String> getThemePreference() async => themePreference;
+
+  @override
+  Future<void> setThemePreference(String mode) async => themePreference = mode;
 }

@@ -5,6 +5,7 @@ import '../models.dart';
 import '../sample_data.dart';
 import '../services/api_client.dart';
 import '../services/location_service.dart';
+import '../widgets/marco_branding.dart';
 import 'incidents_screen.dart';
 
 class SosScreen extends StatefulWidget {
@@ -96,7 +97,7 @@ class _SosScreenState extends State<SosScreen> {
       builder: (context) => AlertDialog(
         title: const Text('Send emergency SOS?'),
         content: const Text(
-          'This sends an emergency complaint to the Aegis response system. '
+          'This sends an emergency complaint to the MARCO response system. '
           'Use this only for a real emergency or demo test.',
         ),
         actions: [
@@ -135,7 +136,7 @@ class _SosScreenState extends State<SosScreen> {
             ? _titleController.text.trim()
             : (isSos ? 'Citizen Emergency SOS' : 'Citizen Complaint'),
         description: isSos && description.isEmpty
-            ? 'Emergency SOS complaint requested from the Aegis citizen app.'
+            ? 'Emergency SOS complaint requested from the MARCO citizen app.'
             : description,
         severity: _severity,
         location: location,
@@ -188,7 +189,7 @@ class _SosScreenState extends State<SosScreen> {
       path: '112',
       queryParameters: {
         'body':
-            'AEGIS SOS | $_type | SEV:$_severity | LOC:$coordinates | '
+            'MARCO SOS | $_type | SEV:$_severity | LOC:$coordinates | '
             '${description.substring(0, description.length.clamp(0, 100))}',
       },
     );
@@ -209,9 +210,9 @@ class _SosScreenState extends State<SosScreen> {
     final location = _location;
     return Scaffold(
       appBar: AppBar(
-        leading: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Image.asset('assets/aegis-crest.png', fit: BoxFit.contain),
+        leading: const Padding(
+          padding: EdgeInsets.all(8),
+          child: MarcoBadge(),
         ),
         title: const Text('File Complaint'),
         actions: [
@@ -232,7 +233,9 @@ class _SosScreenState extends State<SosScreen> {
           const SizedBox(height: 4),
           Text(
             'Submit an emergency SOS or civic complaint. Responders are dispatched automatically.',
-            style: TextStyle(color: Colors.white.withValues(alpha: 0.72)),
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.72),
+            ),
           ),
           const SizedBox(height: 16),
           SizedBox(

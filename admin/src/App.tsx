@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { io } from 'socket.io-client';
 import { api } from './services/api';
+import { useThemePreference } from './theme';
 import { AdminLoginScreen } from './components/AdminLoginScreen';
 import { Sidebar, AdminTab } from './components/Sidebar';
 import { Header } from './components/Header';
@@ -35,6 +36,7 @@ const AdminTabFallback = () => (
 );
 
 export default function App() {
+  const { preference: themePreference, resolvedTheme, setPreference: setThemePreference } = useThemePreference();
   const [authStatus, setAuthStatus] = useState<'checking' | 'signed-out' | 'authenticated'>('checking');
   const [currentUser, setCurrentUser] = useState<any | null>(null);
   const [currentTab, setCurrentTab] = useState<AdminTab>('command-center');
@@ -242,15 +244,26 @@ export default function App() {
     return (
       <main className="min-h-screen bg-[#070b14] flex items-center justify-center">
         <div className="flex items-center gap-3 text-slate-300">
-          <img src="/aegis-crest.png" alt="" className="h-10 w-10 object-contain" />
-          <span className="text-sm">Checking administrator session…</span>
+          <img
+            src={resolvedTheme === 'dark' ? '/marco-logo-dark.png' : '/marco-logo-light.png'}
+            alt="MARCO"
+            className="h-10 w-10 object-contain"
+          />
+          <span className="text-sm">Checking MARCO administrator session…</span>
         </div>
       </main>
     );
   }
 
   if (authStatus === 'signed-out') {
-    return <AdminLoginScreen onAuthenticated={handleAuthenticated} />;
+    return (
+      <AdminLoginScreen
+        onAuthenticated={handleAuthenticated}
+        themePreference={themePreference}
+        resolvedTheme={resolvedTheme}
+        onChangeTheme={setThemePreference}
+      />
+    );
   }
 
   // Actions
@@ -472,6 +485,7 @@ export default function App() {
         reviewQueueCount={reviewQueue.length}
         operatorName={currentUser?.fullName || currentUser?.email || 'Administrator'}
         operatorEmail={currentUser?.email || ''}
+        resolvedTheme={resolvedTheme}
       />
 
       {/* Main Workspace */}
@@ -485,6 +499,8 @@ export default function App() {
           clusterStatus={clusterStatus}
           realtimeStatus={realtimeStatus}
           onLogout={handleLogout}
+          themePreference={themePreference}
+          onChangeTheme={setThemePreference}
         />
 
         <main className="flex-1 p-6 overflow-y-auto space-y-6">

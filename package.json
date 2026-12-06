@@ -1,7 +1,7 @@
 {
   "name": "emergency-response-system-monorepo",
   "version": "1.0.0",
-  "description": "Multi-Agent Emergency Response System (Web + Mobile App + Admin Portal)",
+  "description": "MARCO – Multi-Agent Response & Crisis Operations (Web + Mobile App + Admin Portal)",
   "private": true,
   "workspaces": [
     "shared",
@@ -36,7 +36,7 @@
     "realtime",
     "incident-management"
   ],
-  "author": "Emergency Response System Architecture Team",
+  "author": "MARCO Architecture Team",
   "license": "ISC",
   "dependencies": {
     "helmet": "^8.3.0"

@@ -1,12 +1,12 @@
-# Aegis Citizen Flutter App
+# MARCO Citizen Flutter App
 
-This Flutter client is a citizens-only login and complaint-reporting mobile app maintained beside the React Native/Expo client in `mobile/`. It connects to the Aegis backend API and focuses strictly on citizen sign-in, complaint/SOS filing with sample templates, and complaint status tracking.
+This Flutter client is a citizens-only login and complaint-reporting mobile app maintained beside the React Native/Expo client in `mobile/`. It connects to the MARCO backend API and focuses strictly on citizen sign-in, complaint/SOS filing with sample templates, complaint status tracking, and adaptive System/Light/Dark theming.
 
 ## Requirements
 
 - Flutter SDK and Dart (the project requires Dart 3.13 or newer)
 - Android Studio with Android SDK for Android builds, or Xcode on macOS for iOS builds
-- The Aegis backend running and reachable from the device
+- The MARCO backend running and reachable from the device
 
 ## Run against Live Cloud or Android Emulator
 
@@ -52,4 +52,5 @@ Seeded backend databases (`npm run seed`) include the sample citizen account pre
 - Foreground GPS acquisition with optional sample Pune coordinates fallback for emulators
 - **My Complaints** list (`/api/incidents?mine=true`) and live dispatch status tracking
 - Direct 112 call and SMS fallback actions
-- Secure credential & URL storage via `flutter_secure_storage`
+- Theme selector in **Settings** (**System** default, **Light**, and **Dark**) with adaptive MARCO light/dark logos and hex badge
+- Secure credential, theme, and URL storage via `flutter_secure_storage`

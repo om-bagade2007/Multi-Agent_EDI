@@ -1,4 +1,6 @@
-import { RefreshCw, BellRing, LogOut } from 'lucide-react';
+import { useState } from 'react';
+import { RefreshCw, BellRing, LogOut, Settings, Monitor, Sun, Moon } from 'lucide-react';
+import type { ThemePreference } from '../theme';
 
 interface HeaderProps {
   title: string;
@@ -9,6 +11,8 @@ interface HeaderProps {
   clusterStatus: 'NORMAL' | 'ELEVATED' | 'CRITICAL';
   realtimeStatus: 'CONNECTING' | 'CONNECTED' | 'DISCONNECTED';
   onLogout: () => void;
+  themePreference: ThemePreference;
+  onChangeTheme: (preference: ThemePreference) => void;
 }
 
 export function Header({
@@ -20,7 +24,17 @@ export function Header({
   clusterStatus,
   realtimeStatus,
   onLogout,
+  themePreference,
+  onChangeTheme,
 }: HeaderProps) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const themeOptions: { value: ThemePreference; label: string; icon: typeof Monitor }[] = [
+    { value: 'system', label: 'System (Default)', icon: Monitor },
+    { value: 'light', label: 'Light', icon: Sun },
+    { value: 'dark', label: 'Dark', icon: Moon },
+  ];
+
   const getStatusBadge = () => {
     switch (clusterStatus) {
       case 'CRITICAL':
@@ -69,6 +83,55 @@ export function Header({
           <BellRing className="w-3.5 h-3.5" />
           <span>Broadcast Alert</span>
         </button>
+
+        {/* Settings / Theme Menu */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen((prev) => !prev)}
+            className="flex items-center gap-1.5 rounded-xl border border-slate-700/50 bg-slate-800/70 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:bg-slate-700/80 hover:text-white"
+            title="Settings & Theme"
+            aria-expanded={settingsOpen}
+          >
+            <Settings className="h-4 w-4 text-cyan-400" />
+            <span>Settings</span>
+          </button>
+
+          {settingsOpen && (
+            <div className="absolute right-0 mt-2 w-52 rounded-xl border border-slate-700 bg-[#0d1322] p-2 shadow-2xl z-50">
+              <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Theme Preference
+              </div>
+              <div className="space-y-1">
+                {themeOptions.map((opt) => {
+                  const Icon = opt.icon;
+                  const active = themePreference === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => {
+                        onChangeTheme(opt.value);
+                        setSettingsOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium transition ${
+                        active
+                          ? 'bg-indigo-600/20 text-indigo-400 border border-indigo-500/30'
+                          : 'text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{opt.label}</span>
+                      </span>
+                      {active && <span className="text-[10px] font-bold">Active</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
 
         {/* Refresh button */}
         <button

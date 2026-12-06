@@ -28,6 +28,8 @@ abstract interface class AegisApi {
   Future<String> getApiBaseUrl();
   Future<void> setApiBaseUrl(String value);
   Future<void> checkServer();
+  Future<String> getThemePreference();
+  Future<void> setThemePreference(String mode);
 }
 
 abstract interface class SessionStore {
@@ -38,6 +40,8 @@ abstract interface class SessionStore {
   Future<void> clearSession();
   Future<String?> readApiBaseUrl();
   Future<void> writeApiBaseUrl(String value);
+  Future<String?> readThemePreference();
+  Future<void> writeThemePreference(String mode);
 }
 
 class SecureSessionStore implements SessionStore {
@@ -47,6 +51,7 @@ class SecureSessionStore implements SessionStore {
   static const _tokenKey = 'aegis_citizen_token';
   static const _sessionKey = 'aegis_citizen_session';
   static const _apiBaseUrlKey = 'aegis_api_base_url';
+  static const _themePreferenceKey = 'marco_theme_mode';
 
   @override
   Future<String?> readToken() => _storage.read(key: _tokenKey);
@@ -74,6 +79,14 @@ class SecureSessionStore implements SessionStore {
   @override
   Future<void> writeApiBaseUrl(String value) =>
       _storage.write(key: _apiBaseUrlKey, value: value);
+
+  @override
+  Future<String?> readThemePreference() =>
+      _storage.read(key: _themePreferenceKey);
+
+  @override
+  Future<void> writeThemePreference(String mode) =>
+      _storage.write(key: _themePreferenceKey, value: mode);
 }
 
 class ApiException implements Exception {
@@ -163,6 +176,21 @@ class ApiClient implements AegisApi {
     final normalized = _normalizeBaseUrl(value);
     await _sessionStore.writeApiBaseUrl(normalized);
     _baseUrl = normalized;
+  }
+
+  @override
+  Future<String> getThemePreference() async {
+    final stored = await _sessionStore.readThemePreference();
+    if (stored == 'light' || stored == 'dark' || stored == 'system') {
+      return stored!;
+    }
+    return 'system';
+  }
+
+  @override
+  Future<void> setThemePreference(String mode) async {
+    final normalized = (mode == 'light' || mode == 'dark') ? mode : 'system';
+    await _sessionStore.writeThemePreference(normalized);
   }
 
   @override
@@ -400,7 +428,7 @@ class ApiClient implements AegisApi {
     } on FormatException {
       throw const ApiException('The server returned an invalid response.');
     } catch (error) {
-      throw ApiException('Could not reach the Aegis server: $error');
+      throw ApiException('Could not reach the MARCO server: $error');
     }
   }
 
@@ -445,7 +473,7 @@ class ApiClient implements AegisApi {
       body: {
         'email': trimmedEmail,
         'password': password,
-        'deviceName': 'Aegis Citizen Flutter App',
+        'deviceName': 'MARCO Citizen Flutter App',
       },
     );
 

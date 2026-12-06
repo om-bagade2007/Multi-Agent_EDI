@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models.dart';
 import '../sample_data.dart';
 import '../services/api_client.dart';
+import '../widgets/marco_branding.dart';
 import 'server_settings_screen.dart';
 
 class CitizenLoginScreen extends StatefulWidget {
@@ -11,10 +12,14 @@ class CitizenLoginScreen extends StatefulWidget {
     super.key,
     required this.api,
     required this.onLoggedIn,
+    this.themeMode = ThemeMode.system,
+    this.onThemeModeChanged,
   });
 
   final AegisApi api;
   final ValueChanged<CitizenSession> onLoggedIn;
+  final ThemeMode themeMode;
+  final ValueChanged<ThemeMode>? onThemeModeChanged;
 
   @override
   State<CitizenLoginScreen> createState() => _CitizenLoginScreenState();
@@ -76,8 +81,12 @@ class _CitizenLoginScreenState extends State<CitizenLoginScreen> {
   Future<void> _openServerSettings() async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) =>
-            ServerSettingsScreen(api: widget.api, onUrlChanged: () {}),
+        builder: (_) => ServerSettingsScreen(
+          api: widget.api,
+          themeMode: widget.themeMode,
+          onThemeModeChanged: widget.onThemeModeChanged,
+          onUrlChanged: () {},
+        ),
       ),
     );
   }
@@ -99,15 +108,15 @@ class _CitizenLoginScreenState extends State<CitizenLoginScreen> {
     final sample = sampleCitizenAccounts.first;
     return Scaffold(
       appBar: AppBar(
-        leading: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Image.asset('assets/aegis-crest.png', fit: BoxFit.contain),
+        leading: const Padding(
+          padding: EdgeInsets.all(8),
+          child: MarcoBadge(),
         ),
-        title: const Text('Aegis Citizen Portal'),
+        title: const Text('MARCO Citizen Portal'),
         actions: [
           TextButton.icon(
             onPressed: _loading ? null : _openServerSettings,
-            icon: const Icon(Icons.dns_outlined),
+            icon: const Icon(Icons.tune_outlined),
             label: const Text('Server'),
           ),
         ],
@@ -115,25 +124,36 @@ class _CitizenLoginScreenState extends State<CitizenLoginScreen> {
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          Center(
-            child: Image.asset(
-              'assets/aegis-crest.png',
-              width: 72,
-              height: 72,
-              fit: BoxFit.contain,
+          const Center(child: MarcoLogo(size: 84)),
+          const SizedBox(height: 12),
+          const Text(
+            'MARCO Citizen',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Multi-Agent Response & Crisis Operations',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: Theme.of(context).colorScheme.primary,
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           const Text(
             'Citizen Sign In',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 6),
           Text(
             'Sign in to file emergency complaints and track live response dispatch.',
             textAlign: TextAlign.center,
-            style: TextStyle(color: Colors.white.withValues(alpha: 0.72)),
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.72),
+            ),
           ),
           const SizedBox(height: 20),
           Card(

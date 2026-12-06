@@ -102,7 +102,7 @@ export function createApp() {
   // Root endpoint
   app.get('/', (_req: Request, res: Response) => {
     res.json({
-      name: 'Multi-Agent Emergency Response System API Gateway',
+      name: 'MARCO – Multi-Agent Response & Crisis Operations API Gateway',
       version: '1.0.0',
       status: 'OPERATIONAL',
       phase: 'Phase 2: Incident Reporting Page and Master Coordinator Agent',
@@ -521,7 +521,7 @@ export function createApp() {
         req.socket.remoteAddress ||
         req.ip ||
         '127.0.0.1';
-      const userAgent = req.headers['user-agent'] || 'Aegis-Web/1.0';
+      const userAgent = req.headers['user-agent'] || 'MARCO-Web/1.0';
 
       const result = await authService.login(email, password, {
         totpCode,
@@ -557,7 +557,7 @@ export function createApp() {
         req.socket.remoteAddress ||
         req.ip ||
         '127.0.0.1';
-      const userAgent = req.headers['user-agent'] || 'Aegis-Web/1.0';
+      const userAgent = req.headers['user-agent'] || 'MARCO-Web/1.0';
 
       const result = await authService.complete2FaLogin(tempToken, totpCode, {
         deviceId,
@@ -589,7 +589,7 @@ export function createApp() {
         req.socket.remoteAddress ||
         req.ip ||
         '127.0.0.1';
-      const userAgent = req.headers['user-agent'] || 'Aegis-Web/1.0';
+      const userAgent = req.headers['user-agent'] || 'MARCO-Web/1.0';
 
       const rotated = await authService.rotateRefreshToken(token, {
         ipAddress: clientIp,
@@ -1695,7 +1695,7 @@ export function createApp() {
   app.get('/api/proxy/maps-config', (_req: Request, res: Response) => {
     res.json({
       tileLayerUrl: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-      attribution: '&copy; OpenStreetMap contributors, Aegis Emergency Systems',
+      attribution: '&copy; OpenStreetMap contributors, MARCO Response Systems',
       defaultCenter: {
         latitude: config.city.centerLat,
         longitude: config.city.centerLng,

@@ -9,6 +9,8 @@ import {
   Activity,
 } from 'lucide-react';
 
+import type { ResolvedTheme } from '../theme';
+
 export type AdminTab =
   | 'command-center'
   | 'master-controls'
@@ -26,6 +28,7 @@ interface SidebarProps {
   reviewQueueCount: number;
   operatorName: string;
   operatorEmail: string;
+  resolvedTheme: ResolvedTheme;
 }
 
 export function Sidebar({
@@ -35,6 +38,7 @@ export function Sidebar({
   reviewQueueCount,
   operatorName,
   operatorEmail,
+  resolvedTheme,
 }: SidebarProps) {
   const navItems = [
     {
@@ -88,13 +92,18 @@ export function Sidebar({
       {/* Brand */}
       <div className="p-5 border-b border-slate-800/80 flex items-center space-x-3">
         <img
-          src="/aegis-crest.png"
-          alt="Aegis Metropolis Emergency Crest"
+          src={resolvedTheme === 'dark' ? '/marco-logo-dark.png' : '/marco-logo-light.png'}
+          alt="MARCO Logo"
           className="w-12 h-12 rounded-xl object-contain shadow-lg shadow-cyan-500/20"
         />
         <div>
-          <h1 className="font-bold text-white tracking-wide text-base">AEGIS COMMAND</h1>
-          <p className="text-[11px] font-medium text-indigo-400 uppercase tracking-wider">Multi-Agent Grid</p>
+          <div className="flex items-center gap-1.5">
+            <img src="/marco-badge.png" alt="MARCO Hex Badge" className="w-4 h-4 object-contain" />
+            <h1 className="font-bold text-white tracking-wide text-base">MARCO</h1>
+          </div>
+          <p className="text-[10px] font-medium text-indigo-400 uppercase tracking-wider leading-tight">
+            Response &amp; Crisis Ops
+          </p>
         </div>
       </div>
 

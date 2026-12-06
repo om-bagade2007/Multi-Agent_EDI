@@ -444,7 +444,7 @@ export function ResourceManagementTab({
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
                   className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                  placeholder="North Aegis Medical Outpost"
+                  placeholder="North Pune Medical Outpost"
                 />
               </div>
 
@@ -468,7 +468,7 @@ export function ResourceManagementTab({
                   value={formAddress}
                   onChange={(e) => setFormAddress(e.target.value)}
                   className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white"
-                  placeholder="Sector 14, Aegis North"
+                  placeholder="Shivajinagar, Pune North"
                 />
               </div>
 

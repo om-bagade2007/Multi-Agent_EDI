@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models.dart';
 import '../services/api_client.dart';
+import '../widgets/marco_branding.dart';
 
 class ServerSettingsScreen extends StatefulWidget {
   const ServerSettingsScreen({
@@ -10,12 +11,16 @@ class ServerSettingsScreen extends StatefulWidget {
     required this.onUrlChanged,
     this.session,
     this.onSignedOut,
+    this.themeMode = ThemeMode.system,
+    this.onThemeModeChanged,
   });
 
   final AegisApi api;
   final VoidCallback onUrlChanged;
   final CitizenSession? session;
   final VoidCallback? onSignedOut;
+  final ThemeMode themeMode;
+  final ValueChanged<ThemeMode>? onThemeModeChanged;
 
   @override
   State<ServerSettingsScreen> createState() => _ServerSettingsScreenState();
@@ -29,10 +34,21 @@ class _ServerSettingsScreenState extends State<ServerSettingsScreen> {
   String? _message;
   bool _connected = false;
 
+  late ThemeMode _selectedThemeMode;
+
   @override
   void initState() {
     super.initState();
+    _selectedThemeMode = widget.themeMode;
     _loadUrl();
+  }
+
+  @override
+  void didUpdateWidget(covariant ServerSettingsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.themeMode != widget.themeMode) {
+      _selectedThemeMode = widget.themeMode;
+    }
   }
 
   @override
@@ -55,7 +71,7 @@ class _ServerSettingsScreenState extends State<ServerSettingsScreen> {
         if (!mounted) return;
         setState(() {
           _connected = true;
-          _message = 'Automatically connected to Aegis Cloud ($url).';
+          _message = 'Automatically connected to MARCO Cloud ($url).';
         });
       } catch (_) {
         if (!mounted) return;
@@ -89,7 +105,7 @@ class _ServerSettingsScreenState extends State<ServerSettingsScreen> {
         if (!mounted) return;
         setState(() {
           _connected = true;
-          _message = 'Connected to the Aegis backend.';
+          _message = 'Connected to the MARCO backend.';
         });
       } catch (error) {
         if (!mounted) return;
@@ -123,18 +139,73 @@ class _ServerSettingsScreenState extends State<ServerSettingsScreen> {
       appBar: AppBar(
         leading: Navigator.of(context).canPop()
             ? null
-            : Padding(
-                padding: const EdgeInsets.all(8),
-                child: Image.asset(
-                  'assets/aegis-crest.png',
-                  fit: BoxFit.contain,
-                ),
+            : const Padding(
+                padding: EdgeInsets.all(8),
+                child: MarcoBadge(),
               ),
-        title: Text(session == null ? 'Server connection' : 'Account & Server'),
+        title: Text(session == null ? 'Settings & Server' : 'Account & Settings'),
       ),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const MarcoLogo(size: 36),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Appearance & Theme',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            Text(
+                              'Follows system by default and switches MARCO light/dark logos.',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  SegmentedButton<ThemeMode>(
+                    segments: const [
+                      ButtonSegment<ThemeMode>(
+                        value: ThemeMode.system,
+                        icon: Icon(Icons.brightness_auto_outlined, size: 16),
+                        label: Text('System'),
+                      ),
+                      ButtonSegment<ThemeMode>(
+                        value: ThemeMode.light,
+                        icon: Icon(Icons.light_mode_outlined, size: 16),
+                        label: Text('Light'),
+                      ),
+                      ButtonSegment<ThemeMode>(
+                        value: ThemeMode.dark,
+                        icon: Icon(Icons.dark_mode_outlined, size: 16),
+                        label: Text('Dark'),
+                      ),
+                    ],
+                    selected: <ThemeMode>{_selectedThemeMode},
+                    onSelectionChanged: (selection) {
+                      final nextMode = selection.first;
+                      setState(() => _selectedThemeMode = nextMode);
+                      widget.onThemeModeChanged?.call(nextMode);
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
           if (session != null) ...[
             Card(
               child: Padding(

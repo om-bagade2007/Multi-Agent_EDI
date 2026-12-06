@@ -48,13 +48,13 @@ export default function App() {
       {/* Top Application Bar */}
       <View style={styles.topBar}>
         <Image
-          source={require('./assets/aegis-crest.png')}
+          source={require('./assets/marco-logo-dark.png')}
           style={styles.brandImage}
-          accessibilityLabel="Aegis Metropolis Emergency Crest"
+          accessibilityLabel="MARCO Logo"
         />
         <View style={styles.brandGroup}>
-          <Text style={styles.brandTitle}>AEGIS EMERGENCY</Text>
-          <Text style={styles.brandSubtitle}>Central Autonomous Grid</Text>
+          <Text style={styles.brandTitle}>MARCO</Text>
+          <Text style={styles.brandSubtitle}>Multi-Agent Response & Crisis Ops</Text>
         </View>
 
         {/* Mode Switcher Pill */}

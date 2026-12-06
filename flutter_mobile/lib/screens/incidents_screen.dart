@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models.dart';
 import '../services/api_client.dart';
+import '../widgets/marco_branding.dart';
 
 class IncidentsScreen extends StatefulWidget {
   const IncidentsScreen({super.key, required this.api});
@@ -31,9 +32,9 @@ class _IncidentsScreenState extends State<IncidentsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        leading: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Image.asset('assets/aegis-crest.png', fit: BoxFit.contain),
+        leading: const Padding(
+          padding: EdgeInsets.all(8),
+          child: MarcoBadge(),
         ),
         title: const Text('My Complaints'),
         actions: [
@@ -60,15 +61,15 @@ class _IncidentsScreenState extends State<IncidentsScreen> {
               onRefresh: _refresh,
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                children: const [
-                  SizedBox(height: 160),
+                children: [
+                  const SizedBox(height: 160),
                   Icon(
                     Icons.assignment_outlined,
                     size: 42,
-                    color: Colors.white54,
+                    color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.54),
                   ),
-                  SizedBox(height: 12),
-                  Center(
+                  const SizedBox(height: 12),
+                  const Center(
                     child: Padding(
                       padding: EdgeInsets.symmetric(horizontal: 24),
                       child: Text(
@@ -286,7 +287,7 @@ class _ErrorPanel extends StatelessWidget {
         children: [
           const Icon(Icons.cloud_off, size: 42, color: Colors.amber),
           const SizedBox(height: 12),
-          const Text('Could not load data from the Aegis server.'),
+          const Text('Could not load data from the MARCO server.'),
           const SizedBox(height: 6),
           Text(
             message,

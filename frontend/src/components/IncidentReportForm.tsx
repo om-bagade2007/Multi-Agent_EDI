@@ -262,7 +262,7 @@ export const IncidentReportForm: React.FC<{ onReportSubmitted?: (incident: any) 
             Citizen Emergency Dispatch Request
           </h2>
           <p className="text-xs text-slate-400">
-            Submit incident telemetry directly to the Aegis 5-Agent Master Dispatch Grid
+            Submit incident telemetry directly to the MARCO 5-Agent Master Dispatch Grid
           </p>
         </div>
         <span className="text-xs bg-red-600/20 text-red-400 border border-red-500/30 px-3 py-1 rounded-full font-mono">
