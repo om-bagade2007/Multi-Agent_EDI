@@ -56,7 +56,7 @@ import {
   verifyCaptcha,
 } from './middleware/rateLimitMiddleware.js';
 import { uploadService } from './services/uploadService.js';
-import { PMC_PCMC_BOUNDARY_POLYGON } from '@emergency/shared';
+import { PMC_PCMC_BOUNDARY_POLYGON, isCoordinateInCoverageArea } from '@emergency/shared';
 
 export function createApp() {
   const app = express();
@@ -268,6 +268,15 @@ export function createApp() {
             });
           }
         }
+      }
+
+      const incLat = Number(location.latitude);
+      const incLng = Number(location.longitude);
+      if (!isCoordinateInCoverageArea(incLat, incLng, { mode: config.city.coverageMode })) {
+        return res.status(400).json({
+          error: `Location (${incLat.toFixed(4)}, ${incLng.toFixed(4)}) is outside the active MARCO service region (${config.city.name}). Emergency dispatch operates strictly inside the configured coverage area — please call 112 for local help.`,
+          code: 'OUT_OF_COVERAGE_AREA',
+        });
       }
 
       const incident = await incidentService.createIncident({
@@ -1155,7 +1164,9 @@ export function createApp() {
         disasterService.getAgentActivityLogs({ limit: 20 }),
       ]);
 
-      const incidents = allIncidents.filter((i) => !['REJECTED', 'RESOLVED', 'DUPLICATE'].includes(i.status));
+      const incidents = allIncidents.filter(
+        (i) => !['REJECTED', 'RESOLVED', 'DUPLICATE', 'SUSPICIOUS'].includes(i.status)
+      );
 
       return res.json({
         simulationTime: new Date().toISOString(),
@@ -1187,6 +1198,16 @@ export function createApp() {
         customLat <= 90 &&
         customLng >= -180 &&
         customLng <= 180;
+
+      if (
+        hasCustomLocation &&
+        !isCoordinateInCoverageArea(customLat, customLng, { mode: config.city.coverageMode })
+      ) {
+        return res.status(400).json({
+          error: `Location (${customLat.toFixed(4)}, ${customLng.toFixed(4)}) is outside the active MARCO service region (${config.city.name}). Simulation scenarios can only be deployed inside the coverage boundary.`,
+          code: 'OUT_OF_COVERAGE_AREA',
+        });
+      }
 
       const scenarios: Record<string, any> = {
         COLLAPSE: {
@@ -1241,6 +1262,15 @@ export function createApp() {
                 : `Citizen GPS (${customLat.toFixed(4)}, ${customLng.toFixed(4)})`,
           }
         : selected.location;
+
+      const incLat = Number(location.latitude);
+      const incLng = Number(location.longitude);
+      if (!isCoordinateInCoverageArea(incLat, incLng, { mode: config.city.coverageMode })) {
+        return res.status(400).json({
+          error: `Location (${incLat.toFixed(4)}, ${incLng.toFixed(4)}) is outside the active MARCO service region (${config.city.name}). Emergency dispatch operates strictly inside the configured coverage area — please call 112 for local help.`,
+          code: 'OUT_OF_COVERAGE_AREA',
+        });
+      }
 
       const incident = await incidentService.createIncident({
         type: selected.type,

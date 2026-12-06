@@ -236,6 +236,50 @@ async function runPhase10Tests() {
     });
     check('Rejects out-of-range GPS coordinates (Lat: 195.52)', badCoordsRes.status === 400);
 
+    // C2: Out-of-coverage region coordinates (e.g., Mumbai outside Pune PMC+PCMC)
+    const outsideRegionRes = await fetch(`${baseUrl}/api/incidents`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-bypass-rate-limit': 'test-runner-secret',
+      },
+      body: JSON.stringify({
+        type: 'MEDICAL_EMERGENCY',
+        description: 'Testing incident submitted outside active Pune service boundary',
+        severity: 4,
+        location: { latitude: 19.076, longitude: 72.8777, address: 'Mumbai' },
+        reporter: { name: 'Out Of Region Tester', phone: '+91-9800000111' },
+      }),
+    });
+    const outsideRegionData = await outsideRegionRes.json();
+    check(
+      'Strictly blocks incidents outside coverage region with HTTP 400 OUT_OF_COVERAGE_AREA',
+      outsideRegionRes.status === 400 && outsideRegionData.code === 'OUT_OF_COVERAGE_AREA'
+    );
+
+    // C3: Any arbitrary inside-region Katraj coordinate dispatches and returns ETA
+    const katrajRes = await fetch(`${baseUrl}/api/incidents`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-bypass-rate-limit': 'test-runner-secret',
+      },
+      body: JSON.stringify({
+        type: 'MEDICAL_EMERGENCY',
+        description: 'Citizen SOS triggered from arbitrary Southern Katraj spot',
+        severity: 4,
+        location: { latitude: 18.42, longitude: 73.855, address: 'Katraj South, Pune' },
+        reporter: { name: 'Katraj Citizen', phone: '+91-9800000222' },
+      }),
+    });
+    const katrajData = await katrajRes.json();
+    check(
+      'Accepts arbitrary inside-region Katraj coordinate with nearest-help ETA',
+      katrajRes.status === 201 &&
+        Boolean(katrajData.dispatchSummary) &&
+        Number(katrajData.dispatchSummary.etaMinutes) >= 1
+    );
+
     // D: Malformed email format on login
     const badEmailLoginRes = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',

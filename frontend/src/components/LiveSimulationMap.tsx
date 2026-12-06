@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { io } from 'socket.io-client';
+import { isCoordinateInCoverageArea } from '@emergency/shared';
 import {
   buildApiUrl,
   DEFAULT_TILE_ATTRIBUTION,
@@ -492,8 +493,16 @@ export const LiveSimulationMap: React.FC = () => {
             latitude: Number(pos.coords.latitude.toFixed(6)),
             longitude: Number(pos.coords.longitude.toFixed(6)),
           };
+          const insideRegion = isCoordinateInCoverageArea(coords.latitude, coords.longitude, {
+            mode: 'PMC_PCMC',
+          });
           setUserLocation(coords);
-          if (!didInitialAutoFocusRef.current && mapRef.current) {
+          setDeployAtMyLocation(insideRegion);
+          if (!insideRegion) {
+            setBackendError(
+              'Your device GPS is outside the active Pune (PMC + PCMC) service region. Simulation scenario deployment uses inside-region locations only.'
+            );
+          } else if (!didInitialAutoFocusRef.current && mapRef.current) {
             mapRef.current.flyTo([coords.latitude, coords.longitude], 13, { duration: 0.8 });
           }
         },
@@ -1039,7 +1048,10 @@ export const LiveSimulationMap: React.FC = () => {
     try {
       setLoading(true);
       const payload: Record<string, any> = { scenario };
-      if (deployAtMyLocation && userLocation) {
+      const isUserInsideRegion =
+        userLocation &&
+        isCoordinateInCoverageArea(userLocation.latitude, userLocation.longitude, { mode: 'PMC_PCMC' });
+      if (deployAtMyLocation && isUserInsideRegion && userLocation) {
         payload.location = {
           latitude: userLocation.latitude,
           longitude: userLocation.longitude,
@@ -1206,7 +1218,10 @@ export const LiveSimulationMap: React.FC = () => {
             <span>Auto-Close {autoCloseEnabled ? 'ON' : 'OFF'}</span>
           </button>
 
-          {userLocation && (
+          {userLocation &&
+            isCoordinateInCoverageArea(userLocation.latitude, userLocation.longitude, {
+              mode: 'PMC_PCMC',
+            }) && (
             <>
               <button
                 onClick={() => mapRef.current?.flyTo([userLocation.latitude, userLocation.longitude], 14, { duration: 0.8 })}

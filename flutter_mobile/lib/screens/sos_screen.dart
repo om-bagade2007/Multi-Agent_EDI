@@ -7,6 +7,7 @@ import '../models.dart';
 import '../sample_data.dart';
 import '../services/api_client.dart';
 import '../services/location_service.dart';
+import '../utils/coverage_boundary.dart';
 import '../widgets/marco_branding.dart';
 import 'incidents_screen.dart';
 
@@ -177,6 +178,35 @@ class _SosScreenState extends State<SosScreen> {
       }
       if (!mounted) return;
       setState(() => _location = location);
+
+      if (!isWithinServiceRegion(location.latitude, location.longitude)) {
+        await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Outside Service Region'),
+            content: const Text(
+              'Your current location is outside the active MARCO Pune (PMC + PCMC) service boundary. '
+              'Emergency dispatch from this app operates strictly inside the region. Please call 112 for local emergency services.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('OK'),
+              ),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                onPressed: () {
+                  Navigator.pop(context);
+                  unawaited(_openDialer());
+                },
+                icon: const Icon(Icons.call),
+                label: const Text('Call 112'),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
 
       final incident = await widget.api.submitComplaint(
         type: _type,
@@ -507,9 +537,11 @@ class _SosScreenState extends State<SosScreen> {
                   subtitle: Text(
                     location == null
                         ? 'Tap refresh for GPS or use sample Pune location below.'
+                        : !isWithinServiceRegion(location.latitude, location.longitude)
+                        ? 'Outside Pune (PMC + PCMC) service region — dispatch blocked (Call 112)'
                         : _usingSampleLocation
-                        ? 'Sample fallback location (tap refresh for your live GPS)'
-                        : 'Live Device GPS (${location.accuracyMeters?.round() ?? 10} m accuracy)',
+                        ? 'Inside service region · Sample fallback (tap refresh for GPS)'
+                        : 'Inside service region · Live Device GPS (${location.accuracyMeters?.round() ?? 10} m accuracy)',
                   ),
                   trailing: IconButton(
                     tooltip: 'Acquire GPS location',

@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { LeafletMapPicker } from './LeafletMapPicker.js';
 import { buildApiUrl } from '../config.js';
+import { isCoordinateInCoverageArea } from '@emergency/shared';
 
 const INCIDENT_CATEGORIES = [
   { id: 'MEDICAL_EMERGENCY', label: 'Medical', icon: Activity, color: 'text-emerald-400', border: 'border-emerald-500/30' },
@@ -90,6 +91,8 @@ export const IncidentReportForm: React.FC<{ onReportSubmitted?: (incident: any) 
 
   const handleGetLocation = () => detectDeviceGps(false);
 
+  const isInsideServiceRegion = isCoordinateInCoverageArea(latitude, longitude, { mode: 'PMC_PCMC' });
+
   // Handle Photo File Upload
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -105,6 +108,12 @@ export const IncidentReportForm: React.FC<{ onReportSubmitted?: (incident: any) 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isInsideServiceRegion) {
+      setErrorMsg(
+        'Selected location is outside the active Pune (PMC + PCMC) service boundary. Help can only be dispatched inside the shaded boundary — dial 112 for emergencies outside the region.'
+      );
+      return;
+    }
     if (!description || description.trim().length < 5) {
       setErrorMsg('Please provide a brief description of what occurred.');
       return;
@@ -455,6 +464,20 @@ export const IncidentReportForm: React.FC<{ onReportSubmitted?: (incident: any) 
               />
             </div>
           </div>
+
+          <div
+            className={`mt-3 px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+              isInsideServiceRegion
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                : 'bg-red-500/10 border-red-500/40 text-red-300'
+            }`}
+          >
+            <span className="font-semibold">
+              {isInsideServiceRegion
+                ? 'Inside Service Region (Pune PMC + PCMC) — Nearest help will dispatch to this exact spot'
+                : 'Outside Service Region — Dispatch blocked outside the shaded PMC + PCMC boundary (Call 112)'}
+            </span>
+          </div>
         </div>
 
         {/* 4. Description & Details */}
@@ -554,8 +577,8 @@ export const IncidentReportForm: React.FC<{ onReportSubmitted?: (incident: any) 
         {/* Submit Button */}
         <button
           type="submit"
-          disabled={submitting}
-          className="w-full py-4 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-sm tracking-wide shadow-lg shadow-red-600/30 transition flex items-center justify-center space-x-2 disabled:opacity-50"
+          disabled={submitting || !isInsideServiceRegion}
+          className="w-full py-4 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-sm tracking-wide shadow-lg shadow-red-600/30 transition flex items-center justify-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {submitting ? (
             <>

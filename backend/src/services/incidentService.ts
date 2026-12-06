@@ -9,6 +9,7 @@ import {
   SeverityRating,
   IncidentType,
   calculateHaversineDistanceKm,
+  isCoordinateInCoverageArea,
 } from '@emergency/shared';
 import { MasterCoordinatorAgent } from '@emergency/agents';
 import { disasterService } from './disasterService.js';
@@ -440,7 +441,12 @@ export class IncidentService {
       };
     }
 
-    if (resolvedStatus) {
+    if (
+      ['RESOLVED', 'REJECTED', 'DUPLICATE', 'SUSPICIOUS'].includes(incident.status) ||
+      !isCoordinateInCoverageArea(incident.location.latitude, incident.location.longitude, {
+        mode: config.city.coverageMode,
+      })
+    ) {
       return { allocations: enriched, dispatchSummary: null };
     }
 

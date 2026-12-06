@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import L from 'leaflet';
+import { PMC_PCMC_BOUNDARY_POLYGON } from '@emergency/shared';
 import {
   buildApiUrl,
   DEFAULT_TILE_ATTRIBUTION,
@@ -59,6 +60,19 @@ export const LeafletMapPicker: React.FC<LeafletMapPickerProps> = ({
         attribution: DEFAULT_TILE_ATTRIBUTION,
         maxZoom: 19,
       }).addTo(map);
+
+      // Show active Pune (PMC + PCMC) service boundary directly on picker map
+      L.polygon(
+        PMC_PCMC_BOUNDARY_POLYGON.map((pt) => [pt.latitude, pt.longitude] as [number, number]),
+        {
+          color: '#06B6D4',
+          weight: 2,
+          dashArray: '6, 5',
+          fillColor: '#06B6D4',
+          fillOpacity: 0.05,
+          interactive: false,
+        }
+      ).addTo(map);
 
       fetch(buildApiUrl('/api/proxy/maps-config'))
         .then((res) => (res.ok ? res.json() : null))

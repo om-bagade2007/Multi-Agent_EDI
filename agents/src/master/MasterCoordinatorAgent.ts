@@ -191,8 +191,9 @@ export class MasterCoordinatorAgent extends BaseAgent {
       score += 5;
     }
 
-    // Bound score strictly between 0 and 100
-    const confidenceScore = Math.min(100, Math.max(0, score));
+    // Bound score strictly between 0 and 100; out-of-coverage incidents cannot auto-dispatch
+    const rawConfidence = Math.min(100, Math.max(0, score));
+    const confidenceScore = isWithinCity ? rawConfidence : Math.min(25, rawConfidence);
 
     // 4. Duplicate Detection (300m radius across active cache + shared DB)
     const duplicateMatch = await this.findDuplicate(incident);
@@ -205,8 +206,11 @@ export class MasterCoordinatorAgent extends BaseAgent {
       reasons.push(`Duplicate incident identified (matches active incident ${duplicateMatch.trackingNumber} within ${duplicateMatch.distanceMeters}m)`);
     }
 
-    // 5. Classification
-    const isGenuine = confidenceScore >= SYSTEM_CONSTANTS.CONFIDENCE.MINIMUM_AUTO_DISPATCH && !isDuplicate;
+    // 5. Classification (Must be strictly inside the service boundary to auto-dispatch)
+    const isGenuine =
+      isWithinCity &&
+      confidenceScore >= SYSTEM_CONSTANTS.CONFIDENCE.MINIMUM_AUTO_DISPATCH &&
+      !isDuplicate;
     const activatedAgents = isGenuine ? this.classifyAndSelectAgents(incident) : [];
 
     return {

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:aegis_emergency_mobile/models.dart';
 import 'package:aegis_emergency_mobile/services/api_client.dart';
+import 'package:aegis_emergency_mobile/utils/coverage_boundary.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -443,6 +444,16 @@ void main() {
       expect(await client.getThemePreference(), 'light');
       await client.setThemePreference('dark');
       expect(await client.getThemePreference(), 'dark');
+    });
+
+    test('coverage boundary allows any inside PMC+PCMC point and rejects outside region', () {
+      expect(isWithinServiceRegion(18.5204, 73.8567), isTrue); // Shivajinagar
+      expect(isWithinServiceRegion(18.4450, 73.8570), isTrue); // Katraj Chowk
+      expect(isWithinServiceRegion(18.4200, 73.8550), isTrue); // Southern Katraj / Ambegaon
+      expect(isWithinServiceRegion(18.6298, 73.7997), isTrue); // PCMC Pimpri
+      expect(isWithinServiceRegion(19.0760, 72.8777), isFalse); // Mumbai (outside)
+      expect(isWithinServiceRegion(18.7546, 73.4062), isFalse); // Lonavala (outside)
+      expect(isWithinServiceRegion(17.6805, 74.0183), isFalse); // Satara (outside)
     });
   });
 }
