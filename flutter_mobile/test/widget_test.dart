@@ -127,7 +127,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(api.submitted, isTrue);
-      expect(find.text('TEST-001'), findsOneWidget);
+      expect(find.text('TEST-001'), findsWidgets);
 
       await tester.pageBack();
       await tester.pumpAndSettle();

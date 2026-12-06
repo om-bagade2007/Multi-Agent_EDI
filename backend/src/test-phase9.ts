@@ -205,7 +205,7 @@ async function runPhase9Tests() {
         Authorization: `Bearer ${masterSession.accessToken}`,
       },
       body: JSON.stringify({
-        email: 'work-admin@marco.gov',
+        email: `work-admin-${Date.now()}@marco.gov`,
         password: 'Password123!',
         fullName: 'Work Duty Administrator',
         phone: '+91-9800000088',
@@ -215,6 +215,10 @@ async function runPhase9Tests() {
     check('Master Admin can create new ADMIN account (HTTP 201)', createSubAdminRes.status === 201);
 
     // Step E: Verify Master Admin account cap (at most 5 MASTER_ADMIN accounts total)
+    await db.run(
+      "DELETE FROM users WHERE role = 'MASTER_ADMIN' AND email != ?",
+      ['masteradmin@marco.gov']
+    );
     for (let i = 2; i <= 5; i++) {
       const mRes = await fetch(`${baseUrl}/api/admin/users`, {
         method: 'POST',
