@@ -51,6 +51,40 @@ interface SimulatedUnit {
   status: 'DISPATCHED' | 'EN_ROUTE' | 'ON_SCENE' | 'TRANSPORTING' | 'RETURNING';
   destinationName?: string;
   speedMultiplier: number;
+  estimatedArrivalMinutes: number;
+  distanceKm: number;
+}
+
+function estimateFallbackRouteMetrics(
+  startLat: number,
+  startLng: number,
+  endLat: number,
+  endLng: number,
+  kind: SimulatedUnit['kind']
+): { distanceKm: number; etaMinutes: number } {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(endLat - startLat);
+  const dLng = toRad(endLng - startLng);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(startLat)) * Math.cos(toRad(endLat)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  const straightKm = 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const roadKm = Math.max(0.2, Number((straightKm * 1.25).toFixed(2)));
+  const speedKmh =
+    kind === 'POLICE_UNIT' ? 55 : kind === 'AMBULANCE' ? 45 : kind === 'FIRE_TRUCK' ? 38 : 35;
+  return {
+    distanceKm: roadKm,
+    etaMinutes: Math.max(1, Math.round((roadKm / speedKmh) * 60)),
+  };
+}
+
+function formatRemainingEta(unit: SimulatedUnit, speedMultiplier: number): string {
+  if (unit.currentProgress >= 1.0) return 'Arrived';
+  const totalSec = Math.max(30, (unit.estimatedArrivalMinutes || 1) * 60);
+  const remainingRealSec = Math.max(1, Math.round((totalSec * (1 - unit.currentProgress)) / Math.max(1, speedMultiplier)));
+  const mins = Math.floor(remainingRealSec / 60);
+  const secs = remainingRealSec % 60;
+  return mins > 0 ? `${mins}m ${String(secs).padStart(2, '0')}s` : `${secs}s`;
 }
 
 export const LiveSimulationMap: React.FC = () => {
@@ -309,6 +343,16 @@ export const LiveSimulationMap: React.FC = () => {
         });
       }
 
+      const fallbackMetrics = estimateFallbackRouteMetrics(
+        startLat,
+        startLng,
+        inc.location.latitude,
+        inc.location.longitude,
+        kind
+      );
+      const allocEta = Number(alloc?.estimated_arrival_minutes ?? alloc?.estimatedArrivalMinutes);
+      const allocDist = Number(alloc?.distance_km ?? alloc?.distanceKm);
+
       draftUnits.push({
         id,
         callSign,
@@ -325,6 +369,10 @@ export const LiveSimulationMap: React.FC = () => {
             : 0,
         status: 'EN_ROUTE',
         speedMultiplier,
+        estimatedArrivalMinutes:
+          Number.isFinite(allocEta) && allocEta > 0 ? allocEta : fallbackMetrics.etaMinutes,
+        distanceKm:
+          Number.isFinite(allocDist) && allocDist > 0 ? allocDist : fallbackMetrics.distanceKm,
       });
     };
 
@@ -845,11 +893,16 @@ export const LiveSimulationMap: React.FC = () => {
     }
   }, [simState, visibleLayers]);
 
-  // 4. Animation Engine: Ticks every 100ms and moves active units along calculated route waypoints
+  // 4. Animation Engine: Moves active units along road waypoints scaled to real ETA (1x = exact ETA clock)
   useEffect(() => {
     if (!isPlaying || simulatedUnits.length === 0) return;
 
+    let lastTickMs = Date.now();
     const interval = setInterval(() => {
+      const nowMs = Date.now();
+      const dtSeconds = Math.min(1.0, Math.max(0.02, (nowMs - lastTickMs) / 1000));
+      lastTickMs = nowMs;
+
       setSimulatedUnits((prevUnits) => {
         if (prevUnits.every((unit) => unit.currentProgress >= 1.0)) {
           return prevUnits;
@@ -858,15 +911,14 @@ export const LiveSimulationMap: React.FC = () => {
           if (unit.currentProgress >= 1.0) {
             return unit;
           }
-          // Increment progress along route
-          const stepDelta = 0.008 * speedMultiplier * unit.speedMultiplier;
+          // At 1x speed, travel takes estimatedArrivalMinutes * 60 seconds; 2x/5x accelerate proportionally
+          const totalDurationSeconds = Math.max(30, (unit.estimatedArrivalMinutes || 1) * 60);
+          const stepDelta = (dtSeconds / totalDurationSeconds) * speedMultiplier;
           let nextProgress = unit.currentProgress + stepDelta;
           let nextStatus = unit.status;
 
           if (nextProgress >= 1.0) {
             nextProgress = 1.0;
-            nextStatus = 'ON_SCENE';
-          } else if (nextProgress >= 0.85) {
             nextStatus = 'ON_SCENE';
           } else {
             nextStatus = 'EN_ROUTE';
@@ -920,7 +972,7 @@ export const LiveSimulationMap: React.FC = () => {
         return;
       }
 
-      const rescueDelayMs = Math.max(1500, Math.round(4000 / Math.max(1, speedMultiplier * 0.5)));
+      const rescueDelayMs = Math.max(1000, Math.round(4000 / Math.max(1, speedMultiplier)));
       const timerId = window.setTimeout(() => {
         timers.delete(inc.id);
         void handleResolveIncident(inc.id, {
@@ -1033,15 +1085,19 @@ export const LiveSimulationMap: React.FC = () => {
         });
 
         const marker = L.marker([unit.currentLat, unit.currentLng], { icon: vehicleIcon });
+        const etaText =
+          unit.currentProgress >= 1.0
+            ? 'Arrived on scene'
+            : `${formatRemainingEta(unit, speedMultiplier)} (${speedMultiplier}x · Est. ${unit.estimatedArrivalMinutes}m @ 1x)`;
         marker.bindTooltip(
-          `<strong>${unit.callSign}</strong> (${unit.kind})<br/>Status: <strong>${unit.status}</strong><br/>Heading: ${unit.bearing.toFixed(0)}°`,
+          `<strong>${unit.callSign}</strong> (${unit.kind})<br/>Status: <strong>${unit.status}</strong> · ${Math.round(unit.currentProgress * 100)}%<br/>ETA: <strong>${etaText}</strong><br/>Heading: ${unit.bearing.toFixed(0)}°`,
           { direction: 'top', offset: [0, -12] }
         );
 
         layers.units.addLayer(marker);
       });
     }
-  }, [simulatedUnits, visibleLayers]);
+  }, [simulatedUnits, visibleLayers, speedMultiplier]);
 
   // Trigger test crisis on demand (uses citizen device GPS when available & toggled on)
   const handleTriggerScenario = async (scenario: string) => {
@@ -1172,7 +1228,7 @@ export const LiveSimulationMap: React.FC = () => {
             <span className="text-xs">{isPlaying ? 'Pause Simulation' : 'Resume'}</span>
           </button>
 
-          <div className="flex items-center bg-slate-800 rounded-xl p-1 border border-slate-700">
+          <div className="flex items-center bg-slate-800 rounded-xl p-1 border border-slate-700" title="1x matches real estimated arrival time; 2x/5x accelerate simulation">
             {[1, 2, 5].map((multiplier) => (
               <button
                 key={multiplier}
@@ -1508,7 +1564,7 @@ export const LiveSimulationMap: React.FC = () => {
                         <div>
                           <div className="font-bold text-slate-200">{unit.callSign}</div>
                           <div className="text-[10px] text-slate-400">
-                            {unit.kind} · {unit.waypoints.length > 3 ? 'OSRM Road' : 'Direct'}
+                            {unit.kind} · {unit.waypoints.length > 3 ? 'OSRM Road' : 'Direct'} · {unit.distanceKm.toFixed(1)} km · Est {unit.estimatedArrivalMinutes}m
                           </div>
                         </div>
                       </div>
@@ -1516,7 +1572,11 @@ export const LiveSimulationMap: React.FC = () => {
                         <span className="font-bold text-amber-400">
                           {Math.round(unit.currentProgress * 100)}%
                         </span>
-                        <div className="text-[10px] text-slate-400">{unit.status}</div>
+                        <div className="text-[10px] text-slate-400">
+                          {unit.currentProgress >= 1.0
+                            ? 'ON_SCENE'
+                            : `${unit.status} · ${formatRemainingEta(unit, speedMultiplier)}`}
+                        </div>
                       </div>
                     </div>
                   ))

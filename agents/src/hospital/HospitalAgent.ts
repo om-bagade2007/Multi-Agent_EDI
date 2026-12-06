@@ -431,47 +431,49 @@ export class HospitalAgent extends BaseAgent {
       return;
     }
 
-    // 3. Calculate full 2-leg road route (Ambulance -> Scene -> Receiving Hospital)
-    let route = this.calculateCompleteRoute(
+    // 3. Calculate Leg 1 road route (Ambulance -> Incident Scene) so dispatch ETA & map path match arrival on scene
+    const toSceneDistanceFallback = Number(
+      calculateHaversineDistanceKm(
+        assignedAmbulance.location.latitude,
+        assignedAmbulance.location.longitude,
+        location.latitude,
+        location.longitude
+      ).toFixed(2)
+    );
+    let toSceneDistanceKm = toSceneDistanceFallback;
+    let toSceneEtaMinutes = estimateTravelTimeMinutes(toSceneDistanceFallback, 'AMBULANCE');
+    let toSceneWaypoints = generateSimulatedRouteWaypoints(
       assignedAmbulance.location.latitude,
       assignedAmbulance.location.longitude,
       location.latitude,
       location.longitude,
-      destinationHospital.location.latitude,
-      destinationHospital.location.longitude
+      8
     );
 
     if (this.dbResolveRoadRoute) {
       try {
-        const [leg1, leg2] = await Promise.all([
-          this.dbResolveRoadRoute(
-            assignedAmbulance.location.latitude,
-            assignedAmbulance.location.longitude,
-            location.latitude,
-            location.longitude,
-            'AMBULANCE'
-          ),
-          this.dbResolveRoadRoute(
-            location.latitude,
-            location.longitude,
-            destinationHospital.location.latitude,
-            destinationHospital.location.longitude,
-            'AMBULANCE'
-          ),
-        ]);
-        if (leg1?.waypoints?.length >= 2 && leg2?.waypoints?.length >= 2) {
-          route = {
-            totalDistanceKm: Number((leg1.distanceKm + leg2.distanceKm).toFixed(2)),
-            totalDurationMinutes: leg1.durationMinutes + leg2.durationMinutes,
-            waypoints: [...leg1.waypoints, ...leg2.waypoints.slice(1)],
-            toSceneEtaMinutes: leg1.durationMinutes,
-            toHospitalEtaMinutes: leg2.durationMinutes,
-          };
+        const leg1 = await this.dbResolveRoadRoute(
+          assignedAmbulance.location.latitude,
+          assignedAmbulance.location.longitude,
+          location.latitude,
+          location.longitude,
+          'AMBULANCE'
+        );
+        if (leg1?.waypoints?.length >= 2) {
+          toSceneDistanceKm = leg1.distanceKm;
+          toSceneEtaMinutes = leg1.durationMinutes;
+          toSceneWaypoints = leg1.waypoints;
         }
       } catch (err: any) {
         console.warn(`[Hospital Agent] Road route lookup failed, using fallback waypoints: ${err?.message || err}`);
       }
     }
+
+    const route = {
+      totalDistanceKm: toSceneDistanceKm,
+      toSceneEtaMinutes,
+      waypoints: toSceneWaypoints,
+    };
 
     this.allocatedResourcesCount++;
     const allocId = `alloc-hosp-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;

@@ -46,18 +46,18 @@ async function runPhase4Tests() {
   assert(ruleSev2.count === 1 && ruleSev2.requiredTypes.includes('PATROL'), 'Severity 2 triggers 1 Patrol unit');
 
   const ruleSev3 = policeAgent.determineDispatchRequirements(3, 'CIVIL_UNREST');
-  assert(ruleSev3.count === 2 && ruleSev3.requiredTypes.includes('RAPID_RESPONSE'), 'Severity 3 triggers 2 units (Patrol + Rapid Response)');
+  assert(ruleSev3.count === 1 && ruleSev3.requiredTypes.includes('RAPID_RESPONSE'), 'Severity 3 triggers 1 Rapid Response unit');
 
   const ruleSev4 = policeAgent.determineDispatchRequirements(4, 'CRIME_VIOLENT');
   assert(
-    ruleSev4.count === 3 && ruleSev4.requiredTypes.includes('SUPERVISOR'),
-    'Severity 4 triggers 3 units including on-scene Field Supervisor command'
+    ruleSev4.count === 2 && ruleSev4.requiredTypes.includes('SUPERVISOR'),
+    'Severity 4 triggers 2 units max including Field Supervisor command'
   );
 
   const ruleSev5 = policeAgent.determineDispatchRequirements(5, 'CIVIL_UNREST');
   assert(
-    ruleSev5.count === 4 && ruleSev5.requiredTypes.includes('TRAFFIC'),
-    'Severity 5 triggers 4 units (Max force + Traffic containment perimeter)'
+    ruleSev5.count === 2 && ruleSev5.requiredTypes.includes('TRAFFIC'),
+    'Severity 5 triggers 2 units max (Rapid Response + Traffic perimeter)'
   );
 
   // TEST 2: Police Agent Nearest Unit Selection & Route Geometry
@@ -67,10 +67,10 @@ async function runPhase4Tests() {
     allPoliceUnits,
     18.52043,
     73.856743, // Downtown Metro Center
-    ruleSev4 // Requires 3 units
+    ruleSev4 // Requires 2 units
   );
 
-  assert(matchedPolice.length === 3, `Selected exactly 3 police units matching Severity 4 requirements (Actual: ${matchedPolice.length})`);
+  assert(matchedPolice.length === 2, `Selected exactly 2 police units matching Severity 4 requirements (Actual: ${matchedPolice.length})`);
   assert(matchedPolice[0].distanceKm > 0, `Lead police unit distance computed (${matchedPolice[0].distanceKm} km)`);
   assert(matchedPolice[0].etaMinutes > 0, `Lead police unit arrival ETA computed (${matchedPolice[0].etaMinutes} min)`);
   assert(matchedPolice[0].routeWaypoints.length >= 6, `Simulated route waypoints generated (${matchedPolice[0].routeWaypoints.length} points)`);
@@ -152,17 +152,17 @@ async function runPhase4Tests() {
 
   assert(multiAgencyIncident.status === 'VERIFIED', 'Multi-agency incident verified by Master Agent');
   assert(multiAgencyIncident.activatedAgents.includes('HOSPITAL'), 'Hospital Agent activated');
-  assert(multiAgencyIncident.activatedAgents.includes('POLICE'), 'Police Agent activated');
   assert(multiAgencyIncident.activatedAgents.includes('FIRE'), 'Fire Agent activated');
+  assert(multiAgencyIncident.activatedAgents.length <= 2, `Dispatched at most 2 agencies for structure fire (Actual: ${multiAgencyIncident.activatedAgents.length})`);
 
-  // Wait for parallel asynchronous execution across all 3 agent event loops
-  for (let i = 0; i < 40 && !(hospitalAllocated && policeAllocated && fireAllocated); i++) {
+  // Wait for parallel asynchronous execution across Fire + Hospital agent event loops
+  for (let i = 0; i < 40 && !(hospitalAllocated && fireAllocated); i++) {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
 
   assert(hospitalAllocated, 'Hospital Agent executed concurrently and emitted RESOURCE_ALLOCATED');
-  assert(policeAllocated, 'Police Agent executed concurrently and emitted RESOURCE_ALLOCATED');
   assert(fireAllocated, 'Fire Agent executed concurrently and emitted RESOURCE_ALLOCATED');
+  assert(!policeAllocated, 'Police Agent not over-dispatched to routine structure fire');
 
   // TEST 6: Fleet Database State Tracking & Active Missions
   console.log('\n--- 6. Testing Fleet State Transitions & Active CAD Missions ---');
@@ -171,9 +171,14 @@ async function runPhase4Tests() {
 
   const currentMission = activeMissions.find((m) => m.incident.id === multiAgencyIncident.id);
   assert(Boolean(currentMission), 'Current multi-agency incident present in active missions roster');
-  assert(currentMission.dispatchedFleet.policeUnits.length >= 1, 'Assigned police units tracked in mission fleet');
-  assert(currentMission.dispatchedFleet.fireTrucks.length >= 1, 'Assigned fire apparatus tracked in mission fleet');
-  assert(currentMission.dispatchedFleet.ambulances.length >= 1, 'Assigned ambulances tracked in mission fleet');
+  assert(currentMission.dispatchedFleet.fireTrucks.length === 1, 'Assigned exactly 1 fire truck in mission fleet');
+  assert(currentMission.dispatchedFleet.ambulances.length === 1, 'Assigned exactly 1 ambulance in mission fleet');
+  const totalMissionUnits =
+    currentMission.dispatchedFleet.policeUnits.length +
+    currentMission.dispatchedFleet.fireTrucks.length +
+    currentMission.dispatchedFleet.ambulances.length +
+    currentMission.dispatchedFleet.disasterTeams.length;
+  assert(totalMissionUnits >= 1 && totalMissionUnits <= 2, `Total mission vehicles capped at 1-2 units (Actual: ${totalMissionUnits})`);
 
   console.log('===============================================================');
   console.log(`[SUCCESS] All ${passed}/${total} Phase 4 tests PASSED!`);

@@ -76,8 +76,8 @@ async function runPhase2Tests() {
   assert(genuineReport.confidenceScore >= 70, `Confidence score calculated above 70% (Actual: ${genuineReport.confidenceScore}%)`);
   assert(genuineReport.status === 'VERIFIED', 'Genuine incident marked as VERIFIED');
   assert(genuineReport.activatedAgents.includes('HOSPITAL'), 'Hospital Agent activated for Traffic Accident');
-  assert(genuineReport.activatedAgents.includes('POLICE'), 'Police Agent activated for Severity 4 Incident');
-  assert(genuineReport.activatedAgents.includes('DISASTER'), 'Disaster Agent activated for Severity 4 Incident');
+  assert(genuineReport.activatedAgents.includes('POLICE'), 'Police Agent activated for Traffic Accident');
+  assert(genuineReport.activatedAgents.length <= 2, `At most 2 agents activated for Traffic Accident (Actual: ${genuineReport.activatedAgents.length})`);
 
   // Verify DB Persistence
   const dbRecord = await db.queryOne('SELECT * FROM incidents WHERE id = ?', [genuineReport.id]);

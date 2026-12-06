@@ -87,12 +87,7 @@ export class FireAgent extends BaseAgent {
     if (incidentType === 'HAZMAT_SPILL' || incidentType === 'GAS_LEAK') {
       return {
         count: severity >= 4 ? 3 : severity >= 3 ? 2 : 1,
-        requiredTypes:
-          severity >= 4
-            ? ['HAZMAT', 'PUMPER', 'RESCUE_TENDER']
-            : severity >= 3
-            ? ['HAZMAT', 'PUMPER']
-            : ['HAZMAT'],
+        requiredTypes: severity >= 4 ? ['HAZMAT', 'PUMPER'] : ['HAZMAT'],
         minimumWaterCapacityLiters: 2500,
         tacticalNotes: 'Hazmat Containment Protocol: Dispatched specialized decontamination apparatus and chemical suppression foam.',
       };
@@ -101,11 +96,8 @@ export class FireAgent extends BaseAgent {
     // 2. Building Structural Collapse
     if (incidentType === 'BUILDING_COLLAPSE') {
       return {
-        count: severity >= 4 ? 3 : 2,
-        requiredTypes:
-          severity >= 4
-            ? ['LADDER', 'RESCUE_TENDER', 'PUMPER']
-            : ['LADDER', 'PUMPER'],
+        count: severity >= 4 ? 2 : 1,
+        requiredTypes: severity >= 4 ? ['LADDER', 'RESCUE_TENDER'] : ['LADDER'],
         minimumWaterCapacityLiters: 2000,
         tacticalNotes: 'Heavy Rescue & Structural Collapse: Deployed 42m aerial ladder and hydraulic search & rescue apparatus.',
       };
@@ -115,17 +107,17 @@ export class FireAgent extends BaseAgent {
     if (incidentType === 'FIRE_STRUCTURE' || incidentType === 'EXPLOSION') {
       if (severity >= 4) {
         return {
-          count: 3,
-          requiredTypes: ['PUMPER', 'LADDER', 'WATER_TANKER'],
+          count: 2,
+          requiredTypes: ['PUMPER', 'LADDER'],
           minimumWaterCapacityLiters: 6500,
-          tacticalNotes: 'Major 3-Alarm Fire: Heavy pumper, 42m aerial ladder, and bulk water tanker dispatched.',
+          tacticalNotes: 'Major Structure Fire: Heavy pumper and 42m aerial ladder apparatus dispatched (2 units max).',
         };
       } else if (severity === 3) {
         return {
-          count: 2,
-          requiredTypes: ['PUMPER', 'LADDER'],
+          count: 1,
+          requiredTypes: ['PUMPER'],
           minimumWaterCapacityLiters: 4500,
-          tacticalNotes: '2-Alarm Fire: Pumper engine and aerial ladder apparatus dispatched.',
+          tacticalNotes: 'Structure Fire Response: Primary heavy pumper engine dispatched.',
         };
       } else {
         return {
@@ -140,10 +132,10 @@ export class FireAgent extends BaseAgent {
     // 4. Wildfire
     if (incidentType === 'FIRE_WILDFIRE') {
       return {
-        count: severity >= 4 ? 3 : 2,
-        requiredTypes: severity >= 4 ? ['PUMPER', 'WATER_TANKER', 'PUMPER'] : ['PUMPER', 'WATER_TANKER'],
+        count: severity >= 4 ? 2 : 1,
+        requiredTypes: severity >= 4 ? ['PUMPER', 'WATER_TANKER'] : ['PUMPER'],
         minimumWaterCapacityLiters: 8000,
-        tacticalNotes: 'Wildfire Rapid Suppression: High-volume water tankers and wildland pumpers assigned.',
+        tacticalNotes: 'Wildfire Rapid Suppression: High-volume water tanker and wildland pumper assigned.',
       };
     }
 
@@ -310,7 +302,17 @@ export class FireAgent extends BaseAgent {
       ];
     }
 
-    const requirements = this.determineApparatusRequirements(severity, incidentType);
+    const baseRequirements = this.determineApparatusRequirements(severity, incidentType);
+    const requestedCount = envelope.payload.requiredResources?.count;
+    const effectiveCount =
+      typeof requestedCount === 'number' && requestedCount > 0
+        ? Math.min(baseRequirements.count, Math.max(1, requestedCount))
+        : baseRequirements.count;
+    const requirements: FireDispatchRequirement = {
+      ...baseRequirements,
+      count: effectiveCount,
+      requiredTypes: baseRequirements.requiredTypes.slice(0, effectiveCount),
+    };
     let claimedMatches: SelectedFireTruckMatch[] = [];
     if (this.dbAssignFireTruck) {
       let remainingTrucks = [...allTrucks];

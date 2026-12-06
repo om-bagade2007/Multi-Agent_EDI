@@ -265,7 +265,8 @@ export class DisasterAgent extends BaseAgent {
     severity: number,
     location: { latitude: number; longitude: number; address?: string },
     isMassCasualty = false,
-    estimatedEvacuees = 50
+    estimatedEvacuees = 50,
+    emitInterAgentRequests = true
   ): Promise<DisasterDeploymentResult> {
     const startTime = Date.now();
     const decisionReasons: string[] = [];
@@ -443,8 +444,8 @@ export class DisasterAgent extends BaseAgent {
     }
 
     // 5. Inter-Agent Requests for Joint Disaster Coordination
-    if (requiresEvacuation || isMassCasualty) {
-      // Request additional Medical Transport
+    if (emitInterAgentRequests && (requiresEvacuation || isMassCasualty)) {
+      // Request Medical Transport
       await this.emitEvent(
         AgentEventType.RESOURCE_REQUEST,
         'HOSPITAL',
@@ -458,12 +459,12 @@ export class DisasterAgent extends BaseAgent {
           location,
           requiredResources: {
             kind: 'AMBULANCE',
-            count: 2,
+            count: 1,
             specialRequirements: ['MASS_CASUALTY_TRIAGE'],
           },
         }
       );
-      interAgentRequestsEmitted.push('HOSPITAL (2x Multi-Casualty Transport Ambulances)');
+      interAgentRequestsEmitted.push('HOSPITAL (1x Multi-Casualty Transport Ambulance)');
 
       // Request Police Perimeter Cordoning
       await this.emitEvent(
@@ -479,12 +480,12 @@ export class DisasterAgent extends BaseAgent {
           location,
           requiredResources: {
             kind: 'POLICE_UNIT',
-            count: 2,
+            count: 1,
             specialRequirements: ['EVACUATION_PERIMETER_CORDON'],
           },
         }
       );
-      interAgentRequestsEmitted.push('POLICE (Perimeter Cordon & Evacuation Corridor Traffic)');
+      interAgentRequestsEmitted.push('POLICE (1x Perimeter Cordon & Evacuation Corridor Unit)');
     }
 
     // 6. Record Explainable Decision Log
@@ -543,7 +544,9 @@ export class DisasterAgent extends BaseAgent {
       incidentType,
       severity,
       location,
-      severity >= 4
+      severity >= 4,
+      0,
+      false
     );
 
     const allocationPayload: ResourceAllocatedPayload = {

@@ -93,30 +93,30 @@ export class PoliceAgent extends BaseAgent {
       case 2:
         return {
           count: 1,
-          requiredTypes: ['PATROL'],
-          tacticalNotes: 'Tier 2 Moderate: Standard patrol unit assigned for on-scene investigation.',
+          requiredTypes: incidentType === 'TRAFFIC_ACCIDENT' ? ['TRAFFIC'] : ['PATROL'],
+          tacticalNotes: 'Tier 2 Moderate: Single specialized police unit assigned for on-scene control.',
         };
 
       case 3:
         return {
-          count: 2,
-          requiredTypes: incidentType === 'TRAFFIC_ACCIDENT' ? ['PATROL', 'TRAFFIC'] : ['PATROL', 'RAPID_RESPONSE'],
-          tacticalNotes: 'Tier 3 Urgent: Dual unit dispatch (Patrol + Rapid Response/Traffic).',
+          count: 1,
+          requiredTypes: [incidentType === 'TRAFFIC_ACCIDENT' ? 'TRAFFIC' : 'RAPID_RESPONSE'],
+          tacticalNotes: 'Tier 3 Urgent: Single priority Rapid Response / Traffic unit assigned.',
         };
 
       case 4:
         return {
-          count: 3,
-          requiredTypes: ['PATROL', 'RAPID_RESPONSE', 'SUPERVISOR'],
-          tacticalNotes: 'Tier 4 Severe: 3 units dispatched with on-scene Field Supervisor command.',
+          count: 2,
+          requiredTypes: incidentType === 'TRAFFIC_ACCIDENT' ? ['TRAFFIC', 'PATROL'] : ['RAPID_RESPONSE', 'SUPERVISOR'],
+          tacticalNotes: 'Tier 4 Severe: Dual police response (2 units max) with command/traffic support.',
         };
 
       case 5:
       default:
         return {
-          count: 4,
-          requiredTypes: ['RAPID_RESPONSE', 'SUPERVISOR', 'TRAFFIC', 'PATROL'],
-          tacticalNotes: 'Tier 5 Critical/Catastrophic: Maximum force protocol (Rapid Response, Command Supervisor, Traffic Perimeter, Patrol).',
+          count: 2,
+          requiredTypes: ['RAPID_RESPONSE', 'TRAFFIC'],
+          tacticalNotes: 'Tier 5 Critical: Dual rapid-response and traffic perimeter control (2 units max).',
         };
     }
   }
@@ -263,7 +263,17 @@ export class PoliceAgent extends BaseAgent {
       ];
     }
 
-    const requirements = this.determineDispatchRequirements(severity, incidentType);
+    const baseRequirements = this.determineDispatchRequirements(severity, incidentType);
+    const requestedCount = envelope.payload.requiredResources?.count;
+    const effectiveCount =
+      typeof requestedCount === 'number' && requestedCount > 0
+        ? Math.min(baseRequirements.count, Math.max(1, requestedCount))
+        : baseRequirements.count;
+    const requirements: PoliceDispatchRequirement = {
+      ...baseRequirements,
+      count: effectiveCount,
+      requiredTypes: baseRequirements.requiredTypes.slice(0, effectiveCount),
+    };
     let claimedMatches: SelectedPoliceUnitMatch[] = [];
     if (this.dbAssignPoliceUnit) {
       let remainingUnits = [...allUnits];

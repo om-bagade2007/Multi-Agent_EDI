@@ -116,13 +116,12 @@ async function runPhase6Tests() {
   assert.ok(simIncident.id, 'Simulation incident created');
   assert.strictEqual(simIncident.severity, 5, 'Simulation incident severity is 5');
   assert.strictEqual(simIncident.status, 'VERIFIED', 'Master Agent auto-verifies emergency scenario');
-  assert.ok(simIncident.activatedAgents.includes('HOSPITAL'), 'Hospital Agent activated');
-  assert.ok(simIncident.activatedAgents.includes('POLICE'), 'Police Agent activated');
-  assert.ok(simIncident.activatedAgents.includes('FIRE'), 'Fire Agent activated');
   assert.ok(simIncident.activatedAgents.includes('DISASTER'), 'Disaster Agent activated');
-  console.log(`  [PASS] Catastrophic crisis verified by Master Agent. Parallel activated agents: [${simIncident.activatedAgents.join(', ')}]`);
+  assert.ok(simIncident.activatedAgents.includes('FIRE'), 'Fire Agent activated');
+  assert.ok(simIncident.activatedAgents.length <= 2, `Activated agencies capped at <= 2 (Actual: ${simIncident.activatedAgents.length})`);
+  console.log(`  [PASS] Catastrophic crisis verified by Master Agent. Targeted activated agents: [${simIncident.activatedAgents.join(', ')}]`);
 
-  // Allow async event bus handlers across Hospital, Police, Fire, and Disaster agents to complete dispatching
+  // Allow async event bus handlers across Fire and Disaster agents to complete dispatching
   let activeMissions = await dispatchService.getActiveMissions();
   let currentMission = activeMissions.find((m) => m.incident.id === simIncident.id);
   for (
@@ -130,10 +129,9 @@ async function runPhase6Tests() {
     i < 40 &&
     !(
       currentMission &&
-      currentMission.dispatchedFleet.ambulances.length >= 1 &&
-      currentMission.dispatchedFleet.policeUnits.length >= 2 &&
-      currentMission.dispatchedFleet.fireTrucks.length >= 2 &&
-      currentMission.allocations.length >= 4
+      currentMission.dispatchedFleet.fireTrucks.length >= 1 &&
+      currentMission.dispatchedFleet.disasterTeams.length >= 1 &&
+      currentMission.allocations.length >= 2
     );
     i++
   ) {
@@ -149,10 +147,15 @@ async function runPhase6Tests() {
 
   assert.ok(currentMission, 'Active mission must be tracked for simulation incident');
 
-  assert.ok(currentMission.dispatchedFleet.ambulances.length >= 1, 'Ambulance dispatched to simulated crisis');
-  assert.ok(currentMission.dispatchedFleet.policeUnits.length >= 2, 'Police fleet dispatched to simulated crisis');
-  assert.ok(currentMission.dispatchedFleet.fireTrucks.length >= 2, 'Fire apparatus dispatched to simulated crisis');
-  console.log(`  [PASS] Multi-agency fleet dispatched: ${currentMission.dispatchedFleet.ambulances.length} ambulances, ${currentMission.dispatchedFleet.policeUnits.length} police units, ${currentMission.dispatchedFleet.fireTrucks.length} fire trucks`);
+  assert.strictEqual(currentMission.dispatchedFleet.fireTrucks.length, 1, '1 specialized Fire rescue apparatus dispatched');
+  assert.strictEqual(currentMission.dispatchedFleet.disasterTeams.length, 1, '1 Disaster team mobilized');
+  const totalSimUnits =
+    currentMission.dispatchedFleet.ambulances.length +
+    currentMission.dispatchedFleet.policeUnits.length +
+    currentMission.dispatchedFleet.fireTrucks.length +
+    currentMission.dispatchedFleet.disasterTeams.length;
+  assert.ok(totalSimUnits >= 1 && totalSimUnits <= 2, `Total dispatched units capped at 1-2 vehicles (Actual: ${totalSimUnits})`);
+  console.log(`  [PASS] Targeted fleet dispatched (${totalSimUnits} total): ${currentMission.dispatchedFleet.fireTrucks.length} fire truck, ${currentMission.dispatchedFleet.disasterTeams.length} disaster team`);
 
   // ---------------------------------------------------------------------------
   // 4. Testing Vehicle Waypoint Interpolation & Movement Animation Math

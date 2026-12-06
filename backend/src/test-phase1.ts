@@ -160,10 +160,46 @@ async function runPhase1Tests() {
   await new Promise((resolve) => setTimeout(resolve, 800));
 
   assert(verifiedEventReceived, 'Master Agent processed incident and emitted INCIDENT_VERIFIED');
+  assert(receivedAllocations.includes('FIRE'), 'Fire Agent responded with RESOURCE_ALLOCATED for building collapse');
+  assert(receivedAllocations.includes('DISASTER'), 'Disaster Agent responded with RESOURCE_ALLOCATED for Severity 5 collapse');
+  assert(receivedAllocations.length <= 2, `Dispatched at most 2 agencies for incident (Actual: ${receivedAllocations.length})`);
+
+  // Also verify Hospital & Police agents respond concurrently for a Traffic Accident (2 units total)
+  receivedAllocations.length = 0;
+  const trafficIncident: Incident = {
+    ...mockIncident,
+    id: `inc-test-traffic-${Date.now()}`,
+    trackingNumber: 'INC-2026-TEST-002',
+    type: 'TRAFFIC_ACCIDENT',
+    title: 'Intersection Collision with Minor Injuries',
+    severity: 3,
+    status: 'REPORTED',
+    confidenceScore: 0,
+    activatedAgents: [],
+    location: {
+      latitude: 18.515,
+      longitude: 73.852,
+      address: 'Swargate Junction, Pune',
+      accuracyMeters: 10,
+    },
+  };
+  await eventBus.publish({
+    messageId: `msg-test-traffic-${Date.now()}`,
+    correlationId: trafficIncident.id,
+    timestamp: new Date().toISOString(),
+    sender: 'API_GATEWAY',
+    recipient: 'MASTER',
+    eventType: AgentEventType.INCIDENT_CREATED,
+    priority: 3,
+    payload: {
+      incident: trafficIncident,
+      submittedVia: 'WEB_PORTAL',
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 800));
   assert(receivedAllocations.includes('HOSPITAL'), 'Hospital Agent responded with RESOURCE_ALLOCATED');
   assert(receivedAllocations.includes('POLICE'), 'Police Agent responded with RESOURCE_ALLOCATED');
-  assert(receivedAllocations.includes('FIRE'), 'Fire Agent responded with RESOURCE_ALLOCATED');
-  assert(receivedAllocations.includes('DISASTER'), 'Disaster Agent responded with RESOURCE_ALLOCATED for Severity 5 disaster');
+  assert(receivedAllocations.length <= 2, `Traffic accident dispatched at most 2 agencies (Actual: ${receivedAllocations.length})`);
 
   await cluster.stopAll();
 

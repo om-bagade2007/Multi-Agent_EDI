@@ -481,33 +481,69 @@ export class MasterCoordinatorAgent extends BaseAgent {
   private classifyAndSelectAgents(incident: Incident): AgentRole[] {
     const agents: Set<AgentRole> = new Set();
 
-    if (
-      ['MEDICAL_EMERGENCY', 'CARDIAC_ARREST', 'TRAFFIC_ACCIDENT', 'EXPLOSION', 'BUILDING_COLLAPSE'].includes(incident.type) ||
-      (incident.severity >= 4 && ['FIRE_STRUCTURE', 'FIRE_WILDFIRE', 'HAZMAT_SPILL'].includes(incident.type))
-    ) {
-      agents.add('HOSPITAL');
+    switch (incident.type) {
+      case 'MEDICAL_EMERGENCY':
+      case 'CARDIAC_ARREST':
+        agents.add('HOSPITAL');
+        break;
+
+      case 'TRAFFIC_ACCIDENT':
+        agents.add('HOSPITAL');
+        agents.add('POLICE');
+        break;
+
+      case 'FIRE_STRUCTURE':
+      case 'FIRE_WILDFIRE':
+      case 'GAS_LEAK':
+        agents.add('FIRE');
+        if (incident.severity >= 3) {
+          agents.add('HOSPITAL');
+        }
+        break;
+
+      case 'EXPLOSION':
+      case 'HAZMAT_SPILL':
+        agents.add('FIRE');
+        agents.add('HOSPITAL');
+        break;
+
+      case 'BUILDING_COLLAPSE':
+        agents.add('DISASTER');
+        agents.add('FIRE');
+        break;
+
+      case 'FLOOD':
+      case 'EARTHQUAKE':
+      case 'NATURAL_DISASTER':
+        agents.add('DISASTER');
+        agents.add('HOSPITAL');
+        break;
+
+      case 'CRIME_VIOLENT':
+        agents.add('POLICE');
+        if (incident.severity >= 4) {
+          agents.add('HOSPITAL');
+        }
+        break;
+
+      case 'ROBBERY':
+      case 'CIVIL_UNREST':
+      case 'OTHER':
+      default:
+        agents.add('POLICE');
+        break;
     }
 
-    if (['FIRE_STRUCTURE', 'FIRE_WILDFIRE', 'EXPLOSION', 'GAS_LEAK', 'HAZMAT_SPILL', 'BUILDING_COLLAPSE'].includes(incident.type)) {
-      agents.add('FIRE');
-    }
-
-    if (['TRAFFIC_ACCIDENT', 'CRIME_VIOLENT', 'ROBBERY', 'CIVIL_UNREST'].includes(incident.type) || incident.severity >= 3) {
-      agents.add('POLICE');
-    }
-
-    if (incident.severity >= 4 || ['BUILDING_COLLAPSE', 'NATURAL_DISASTER', 'FLOOD', 'EARTHQUAKE', 'HAZMAT_SPILL'].includes(incident.type)) {
-      agents.add('DISASTER');
-    }
-
-    if (agents.size === 0) {
-      agents.add('POLICE');
-    }
-
-    return Array.from(agents);
+    return Array.from(agents).slice(0, 2);
   }
 
   private async dispatchResourceRequest(incident: Incident, targetAgent: AgentRole): Promise<void> {
+    const isSingleAgencyPoliceSurge =
+      incident.activatedAgents.length === 1 &&
+      targetAgent === 'POLICE' &&
+      incident.severity >= 4 &&
+      ['CRIME_VIOLENT', 'ROBBERY', 'CIVIL_UNREST'].includes(incident.type);
+
     const requestPayload: ResourceRequestPayload = {
       incidentId: incident.id,
       incidentType: incident.type,
@@ -520,7 +556,7 @@ export class MasterCoordinatorAgent extends BaseAgent {
       },
       requiredResources: {
         kind: targetAgent === 'HOSPITAL' ? 'AMBULANCE' : targetAgent === 'POLICE' ? 'POLICE_UNIT' : targetAgent === 'FIRE' ? 'FIRE_TRUCK' : 'DISASTER_TEAM',
-        count: incident.severity >= 4 ? 2 : 1,
+        count: isSingleAgencyPoliceSurge ? 2 : 1,
       },
     };
 
