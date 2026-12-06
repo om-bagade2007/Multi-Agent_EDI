@@ -1,5 +1,5 @@
 name: aegis_emergency_mobile
-description: "Flutter citizen-only login and emergency complaint app for the Aegis platform."
+description: "MARCO – Multi-Agent Response & Crisis Operations citizen mobile app."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -60,7 +60,9 @@ flutter:
   # the material Icons class.
   uses-material-design: true
   assets:
-    - assets/aegis-crest.png
+    - assets/marco-badge.png
+    - assets/marco-logo-light.png
+    - assets/marco-logo-dark.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:
@@ -93,9 +95,9 @@ flutter:
 flutter_launcher_icons:
   android: true
   ios: true
-  image_path: assets/aegis-crest.png
-  adaptive_icon_background: "#06152A"
-  adaptive_icon_foreground: assets/aegis-crest.png
+  image_path: assets/marco-logo-dark.png
+  adaptive_icon_background: "#0B1322"
+  adaptive_icon_foreground: assets/marco-logo-light.png
   remove_alpha_ios: true
   #
   # For details regarding fonts from package dependencies,
